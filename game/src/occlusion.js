@@ -436,7 +436,9 @@ export class OcclusionFader {
     for (const e of this.entries) e.target = 1;
     if (!cameraPosition || !vehicles) return;
     for (const v of vehicles) {
-      if (!v || !v.pos) continue;
+      // Round 13: a killed vehicle is removed from the arena — never
+      // fade structures toward a car that is no longer there.
+      if (!v || !v.pos || v.alive === false) continue;
       // A structure fades for THIS vehicle only if it blocks at least
       // MIN_BLOCKED_POINTS of this vehicle's 5 sight-lines (round 10).
       const counts = this._blockedCounts(cameraPosition, v);
