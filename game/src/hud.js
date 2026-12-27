@@ -84,7 +84,7 @@ export class Hud {
     this.el.fpsBox.textContent = 'FPS ' + fps;
     this.el.fpsBox.style.color = fps >= 30 ? '#eef2f6' : '#ff7a5c';
     // Badges
-    this.el.secBadge.textContent = followed.secondary.shots > 0 ? String(followed.secondary.shots) : '–';
+    this.el.secBadge.textContent = followed.secondary.shots > 0 ? String(followed.secondary.shots) : '0';
     this.el.specBadge.textContent = String(followed.specialCharges);
     // Damage direction (only for the followed vehicle)
     if (followed.lastHitT > this._lastHitShown) {
