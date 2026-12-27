@@ -1,0 +1,308 @@
+// Combat: pooled projectiles, explosions, napalm burn zones, particle bursts.
+// Everything is pooled and capped per the locked performance guardrails.
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
+import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
+import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder';
+import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
+import '@babylonjs/core/Particles/particleSystemComponent';
+import { surfaceYAt, pointBlocked } from './world.js';
+
+const MAX_PROJECTILES = 72;
+const MAX_ZONES = 6;
+
+function makeSpriteTexture(scene) {
+  const tex = new DynamicTexture('sv-sprite', { width: 64, height: 64 }, scene, false);
+  const ctx = tex.getContext();
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.4, 'rgba(255,255,255,0.7)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  tex.update();
+  tex.hasAlpha = true;
+  return tex;
+}
+
+export class Combat {
+  constructor(scene) {
+    this.scene = scene;
+    this.sprite = makeSpriteTexture(scene);
+    this.projectiles = [];
+    this.zones = [];
+    this.bursts = [];
+    this.flashes = [];
+    this.quality = 0; // 0 high, 1 med, 2 low
+    this._buildPools();
+  }
+
+  _mat(color, emissive) {
+    const m = new StandardMaterial('sv-mat', this.scene);
+    m.diffuseColor = color;
+    m.emissiveColor = emissive || color;
+    m.specularColor = Color3.Black();
+    return m;
+  }
+
+  _buildPools() {
+    const s = this.scene;
+    const kinds = {
+      mg: () => { const m = CreateBox('p-mg', { width: 0.14, height: 0.14, depth: 1.7 }, s); m.material = this._mat(new Color3(1, 0.85, 0.3)); return m; },
+      missile: () => { const m = CreateBox('p-ms', { width: 0.42, height: 0.42, depth: 2.0 }, s); m.material = this._mat(new Color3(0.9, 0.35, 0.1), new Color3(0.7, 0.2, 0.05)); return m; },
+      shell: () => { const m = CreateSphere('p-sh', { diameter: 0.85 }, s); m.material = this._mat(new Color3(0.25, 0.22, 0.2), new Color3(0.4, 0.1, 0.02)); return m; },
+      napalm: () => { const m = CreateSphere('p-np', { diameter: 0.8 }, s); m.material = this._mat(new Color3(1, 0.45, 0.08), new Color3(0.9, 0.3, 0.02)); return m; },
+    };
+    for (let i = 0; i < MAX_PROJECTILES; i++) {
+      const p = { mesh: null, vel: new Vector3(), active: false, kind: 'mg', owner: null, damage: 0, blast: 0, gravity: 0, age: 0 };
+      p.spawnMesh = (kind) => {
+        if (p.mesh) p.mesh.dispose();
+        p.mesh = kinds[kind]();
+        p.mesh.isVisible = false;
+      };
+      p.spawnMesh('mg');
+      this.projectiles.push(p);
+    }
+    // Explosion flashes (expanding fading spheres)
+    for (let i = 0; i < 4; i++) {
+      const m = CreateSphere('flash', { diameter: 1 }, s);
+      const mat = new StandardMaterial('flash-mat', s);
+      mat.emissiveColor = new Color3(1, 0.6, 0.15);
+      mat.diffuseColor = Color3.Black();
+      mat.alpha = 0.85;
+      mat.disableLighting = true;
+      m.material = mat;
+      m.isVisible = false;
+      this.flashes.push({ mesh: m, t: 0, dur: 0.28, maxR: 6 });
+    }
+    // Burn zones
+    for (let i = 0; i < MAX_ZONES; i++) {
+      const disc = CreateDisc('zone', { radius: 5.5, tessellation: 24 }, s);
+      const mat = new StandardMaterial('zone-mat', s);
+      mat.emissiveColor = new Color3(0.95, 0.35, 0.03);
+      mat.diffuseColor = new Color3(0.3, 0.05, 0);
+      mat.alpha = 0.55;
+      mat.disableLighting = true;
+      disc.material = mat;
+      disc.rotation.x = Math.PI / 2;
+      disc.isVisible = false;
+      const ps = new ParticleSystem('zone-fire', 90, s);
+      ps.particleTexture = this.sprite;
+      ps.emitter = disc;
+      ps.minEmitBox = new Vector3(-4.4, 0, -4.4);
+      ps.maxEmitBox = new Vector3(4.4, 0, 4.4);
+      ps.color1 = new Color4(1, 0.55, 0.1, 1);
+      ps.color2 = new Color4(1, 0.25, 0.02, 0.8);
+      ps.colorDead = new Color4(0.4, 0.05, 0, 0);
+      ps.minSize = 0.7; ps.maxSize = 1.9;
+      ps.minLifeTime = 0.35; ps.maxLifeTime = 0.8;
+      ps.emitRate = 55;
+      ps.direction1 = new Vector3(-0.4, 2.2, -0.4);
+      ps.direction2 = new Vector3(0.4, 3.6, 0.4);
+      ps.blendMode = ParticleSystem.BLENDMODE_STANDARD;
+      this.zones.push({ mesh: disc, ps, active: false, t: 0, owner: null, pos: new Vector3() });
+    }
+  }
+
+  _burst(pos, big) {
+    const s = this.scene;
+    const count = Math.round((big ? 46 : 20) * [1, 0.6, 0.35][this.quality]);
+    const ps = new ParticleSystem('burst', Math.max(8, count), s);
+    ps.particleTexture = this.sprite;
+    ps.emitter = pos.clone();
+    ps.minEmitBox = new Vector3(-0.3, -0.3, -0.3);
+    ps.maxEmitBox = new Vector3(0.3, 0.3, 0.3);
+    ps.color1 = new Color4(1, 0.7, 0.2, 1);
+    ps.color2 = new Color4(1, 0.4, 0.05, 1);
+    ps.colorDead = new Color4(0.2, 0.05, 0, 0);
+    ps.minSize = big ? 0.5 : 0.25;
+    ps.maxSize = big ? 1.3 : 0.6;
+    ps.minLifeTime = 0.25; ps.maxLifeTime = big ? 0.9 : 0.5;
+    ps.manualEmitCount = Math.max(8, count);
+    const sp = big ? 15 : 9;
+    ps.direction1 = new Vector3(-sp, 2, -sp);
+    ps.direction2 = new Vector3(sp, sp, sp);
+    ps.minEmitPower = 2; ps.maxEmitPower = big ? 11 : 7;
+    ps.gravity = new Vector3(0, -14, 0);
+    ps.blendMode = ParticleSystem.BLENDMODE_STANDARD;
+    ps.start();
+    this.bursts.push({ ps, t: 1.0 });
+  }
+
+  _flash(pos, radius) {
+    const f = this.flashes.find((x) => x.t <= 0);
+    if (!f) return;
+    f.t = f.dur;
+    f.maxR = radius;
+    f.mesh.position.copyFrom(pos);
+    f.mesh.isVisible = true;
+  }
+
+  fire(kind, owner, from, dir, opts) {
+    const p = this.projectiles.find((x) => !x.active);
+    if (!p) return false;
+    p.spawnMesh(kind);
+    p.kind = kind;
+    p.owner = owner;
+    p.damage = opts.damage;
+    p.blast = opts.blast || 0;
+    p.gravity = opts.gravity || 0;
+    p.age = 0;
+    p.vel.copyFrom(dir).scaleInPlace(opts.speed);
+    p.mesh.position.copyFrom(from);
+    p.mesh.isVisible = true;
+    // Orient the projectile along its velocity (+Z forward convention).
+    p.mesh.rotation.set(0, Math.atan2(p.vel.x, p.vel.z), 0);
+    if (kind === 'shell' || kind === 'napalm') p.mesh.rotation.x = -Math.atan2(p.vel.y, Math.hypot(p.vel.x, p.vel.z));
+    p.active = true;
+    return true;
+  }
+
+  /** Ballistic lob that lands near targetPos: fixed 58° launch, solved speed. */
+  lobTo(kind, owner, from, targetPos, damage, blast) {
+    const dx = targetPos.x - from.x;
+    const dz = targetPos.z - from.z;
+    const dist = Math.max(6, Math.hypot(dx, dz));
+    const dy = targetPos.y - from.y;
+    const ang = (58 * Math.PI) / 180;
+    const g = 30;
+    const cos = Math.cos(ang);
+    const denom = 2 * cos * cos * (dist * Math.tan(ang) - dy);
+    const speed = denom > 0.5 ? Math.sqrt((g * dist * dist) / denom) : 22;
+    const dir = new Vector3(dx / dist, 0, dz / dist).scaleInPlace(cos);
+    dir.y = Math.sin(ang);
+    return this.fire(kind, owner, from, dir, { speed, gravity: g, damage, blast: blast || 0 });
+  }
+
+  explode(pos, radius, damage, owner) {
+    this._burst(pos, true);
+    this._flash(pos, radius * 1.5);
+    for (const v of this.vehicles || []) {
+      if (!v.alive) continue;
+      const dx = v.pos.x - pos.x;
+      const dz = v.pos.z - pos.z;
+      const dy = (v.pos.y + 1.1) - pos.y;
+      const d = Math.sqrt(dx * dx + dz * dz + dy * dy * 0.5);
+      const reach = radius + v.radius;
+      if (d < reach) {
+        const dmg = damage * (1 - (d / reach) * 0.65);
+        v.takeDamage(dmg, pos, owner);
+      }
+    }
+  }
+
+  spawnBurnZone(pos, owner) {
+    const z = this.zones.find((x) => !x.active) || this.zones[0];
+    const y = surfaceYAt(pos.x, pos.z, pos.y + 2);
+    z.pos.set(pos.x, y + 0.12, pos.z);
+    z.mesh.position.copyFrom(z.pos);
+    z.owner = owner;
+    z.t = 6;
+    z.active = true;
+    z.mesh.isVisible = true;
+    z.ps.start();
+  }
+
+  update(dt) {
+    // Projectiles
+    for (const p of this.projectiles) {
+      if (!p.active) continue;
+      p.age += dt;
+      if (p.gravity) p.vel.y -= p.gravity * dt;
+      p.mesh.position.x += p.vel.x * dt;
+      p.mesh.position.y += p.vel.y * dt;
+      p.mesh.position.z += p.vel.z * dt;
+      const pos = p.mesh.position;
+      if (p.kind === 'missile' || p.kind === 'mg') {
+        p.mesh.rotation.y = Math.atan2(p.vel.x, p.vel.z);
+      } else {
+        p.mesh.rotation.x = -Math.atan2(p.vel.y, Math.hypot(p.vel.x, p.vel.z)) ;
+        p.mesh.rotation.y = Math.atan2(p.vel.x, p.vel.z);
+      }
+      let impact = null;
+      const gy = surfaceYAt(pos.x, pos.z, pos.y + 2);
+      if (pos.y <= gy + 0.25) impact = 'ground';
+      else if (pointBlocked(pos.x, pos.z, pos.y - 0.3, 0.6)) impact = 'wall';
+      if (!impact && this.vehicles) {
+        for (const v of this.vehicles) {
+          if (!v.alive) continue;
+          if (v === p.owner && p.age < 0.22) continue;
+          const dx = pos.x - v.pos.x;
+          const dz = pos.z - v.pos.z;
+          const dy = pos.y - (v.pos.y + 1.15);
+          if (dx * dx + dz * dz < (v.radius + 0.7) * (v.radius + 0.7) && Math.abs(dy) < 2.5) {
+            impact = 'vehicle';
+            p.hitVehicle = v;
+            break;
+          }
+        }
+      }
+      if (p.age > 6) impact = impact || 'expired';
+      if (impact) {
+        p.active = false;
+        p.mesh.isVisible = false;
+        if (p.kind === 'mg') {
+          if (impact === 'vehicle') p.hitVehicle.takeDamage(p.damage, p.owner ? p.owner.pos : pos, p.owner);
+          else this._burst(pos, false);
+        } else if (p.kind === 'napalm') {
+          this.spawnBurnZone(pos, p.owner);
+          this.explode(pos, 3.5, 18, p.owner);
+        } else {
+          this.explode(pos, p.blast, p.damage, p.owner);
+        }
+      }
+    }
+    // Burn zones
+    for (const z of this.zones) {
+      if (!z.active) continue;
+      z.t -= dt;
+      if (z.t <= 0) {
+        z.active = false;
+        z.mesh.isVisible = false;
+        z.ps.stop();
+        continue;
+      }
+      if (this.vehicles) {
+        for (const v of this.vehicles) {
+          if (!v.alive) continue;
+          const dx = v.pos.x - z.pos.x;
+          const dz = v.pos.z - z.pos.z;
+          if (dx * dx + dz * dz < 5.5 * 5.5 && Math.abs(v.pos.y - z.pos.y) < 3) {
+            v.takeDamage(45 * dt, z.pos, z.owner);
+          }
+        }
+      }
+    }
+    // Bursts cleanup
+    for (let i = this.bursts.length - 1; i >= 0; i--) {
+      const b = this.bursts[i];
+      b.t -= dt;
+      if (b.t <= 0) {
+        b.ps.dispose();
+        this.bursts.splice(i, 1);
+      }
+    }
+    // Flashes
+    for (const f of this.flashes) {
+      if (f.t <= 0) continue;
+      f.t -= dt;
+      const k = Math.max(0, f.t / f.dur);
+      const r = f.maxR * (1 - k) + 0.5;
+      f.mesh.scaling.set(r, r, r);
+      f.mesh.material.alpha = 0.85 * k;
+      if (f.t <= 0) f.mesh.isVisible = false;
+    }
+  }
+
+  sparks(pos) { this._burst(pos, false); }
+
+  clear() {
+    for (const p of this.projectiles) { p.active = false; if (p.mesh) p.mesh.isVisible = false; }
+    for (const z of this.zones) { z.active = false; z.mesh.isVisible = false; z.ps.stop(); }
+  }
+
+  setQuality(q) { this.quality = q; }
+}

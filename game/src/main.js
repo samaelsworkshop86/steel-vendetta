@@ -1,0 +1,267 @@
+// STEEL VENDETTA — engine test boot.
+// ONE engine: loads the Arena 1 map module and the two vehicle modules from
+// the repo library (all Studio exports, used as-is) and runs the battle:
+// AI vs AI on load, TAKE OVER for manual driving, CAMERA swap, RESTART.
+import { Engine } from '@babylonjs/core/Engines/engine';
+import { Scene } from '@babylonjs/core/scene';
+import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Color4 } from '@babylonjs/core/Maths/math.color';
+import { buildArena, VEHICLE_SPAWN_POINTS } from '../lib/arena/arena1.js';
+import { createSharedMaterials } from '../lib/vehicles/model1Textures.js';
+import { buildDesertPickup } from '../lib/vehicles/desertPickup.js';
+import { buildModel2Vehicle } from '../lib/vehicles/vehicleModel2.js';
+import { Vehicle } from './vehicle.js';
+import { Combat } from './combat.js';
+import { Pickups } from './pickups.js';
+import { AIDriver } from './ai.js';
+import { PlayerInput } from './input.js';
+import { Hud } from './hud.js';
+import { surfaceYAt } from './world.js';
+
+const overlay = document.getElementById('overlay');
+const overlayMsg = document.getElementById('overlayMsg');
+
+function fail(err) {
+  overlay.style.display = 'flex';
+  overlayMsg.textContent = 'Engine failed to start:\n' + (err && err.message ? err.message : String(err));
+  console.error(err);
+}
+window.addEventListener('error', (e) => {
+  if (overlay.style.display !== 'none') fail(e.error || e.message);
+});
+
+let G = null;
+
+function pickSpawns() {
+  const pts = VEHICLE_SPAWN_POINTS;
+  const a = pts[Math.floor(Math.random() * pts.length)];
+  const sorted = pts
+    .filter((p) => p !== a)
+    .map((p) => ({ p, d: Math.hypot(p.position.x - a.position.x, p.position.z - a.position.z) }))
+    .sort((m, n) => n.d - m.d);
+  const far = sorted.filter((s) => s.d > 60);
+  const pool = (far.length >= 3 ? far.slice(0, 4) : sorted.slice(0, 3)).map((s) => s.p);
+  const b = pool[Math.floor(Math.random() * pool.length)];
+  return [a, b];
+}
+
+function resetMatch() {
+  const [sa, sb] = pickSpawns();
+  G.v1.reset(sa);
+  G.v2.reset(sb);
+  G.combat.clear();
+  G.pickups.reset();
+  G.ai1.reset();
+  G.ai2.reset();
+  G.state = 'fight';
+  G.hud.hideBanner();
+  setTakeover(false);
+  G.snapCamera = true;
+}
+
+function setTakeover(on) {
+  const btnT = document.getElementById('btnTakeover');
+  const btnR = document.getElementById('btnRelease');
+  if (on) {
+    G.playerControlled = G.followed;
+    document.body.classList.add('playing');
+    btnT.style.display = 'none';
+    btnR.style.display = 'block';
+  } else {
+    if (G.playerControlled) {
+      const inp = G.playerControlled.input;
+      inp.steer = 0; inp.reverse = false; inp.mg = false; inp.secondary = false; inp.special = false;
+    }
+    G.playerControlled = null;
+    G.input.releaseAll();
+    document.body.classList.remove('playing');
+    btnT.style.display = 'block';
+    btnR.style.display = 'none';
+  }
+}
+
+function boot() {
+  const canvas = document.getElementById('renderCanvas');
+  const engine = new Engine(canvas, true, { stencil: false, powerPreference: 'high-performance' });
+  engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.75));
+  const scene = new Scene(engine);
+  scene.clearColor = new Color4(0.42, 0.58, 0.74, 1);
+  const camera = new FreeCamera('cam', new Vector3(0, 42, -64), scene);
+  camera.setTarget(Vector3.Zero());
+  scene.activeCamera = camera;
+
+  // --- Library modules (as-is Studio exports) ---
+  const arenaHandle = buildArena(scene);
+  arenaHandle.setMarkersVisible(false);
+  const combat = new Combat(scene);
+  const pickups = new Pickups(scene);
+  const mats1 = createSharedMaterials(scene);
+  const rig1 = buildDesertPickup(scene, mats1);
+  const rig2 = buildModel2Vehicle(scene);
+  // Let the arena's shadow generator cover the vehicles too (best effort).
+  try {
+    for (const light of scene.lights) {
+      const sg = light.getShadowGenerator && light.getShadowGenerator();
+      if (sg) {
+        for (const m of rig1.shadowCasters || []) sg.addShadowCaster(m);
+        for (const m of rig2.shadowMeshes || []) sg.addShadowCaster(m);
+      }
+    }
+  } catch (e) { /* shadows are optional */ }
+
+  const v1 = new Vehicle(scene, rig1, 'pickup', 'DESERT PICKUP', combat);
+  const v2 = new Vehicle(scene, rig2, 'muscle', 'MUSCLE CAR', combat);
+  v1.enemy = v2;
+  v2.enemy = v1;
+  combat.vehicles = [v1, v2];
+
+  const hud = new Hud();
+  const input = new PlayerInput();
+  G = {
+    engine, scene, camera, arenaHandle, combat, pickups, v1, v2, hud, input,
+    ai1: new AIDriver(v1, v2, pickups, 0),
+    ai2: new AIDriver(v2, v1, pickups, 0.07),
+    followed: v2, // chase camera follows the muscle car by default
+    playerControlled: null,
+    state: 'fight',
+    elapsed: 0,
+    snapCamera: true,
+    camTargetPos: new Vector3(0, 2, 0),
+    fps: 0, _frames: 0, _acc: 0, _lowT: 0, _qLevel: 0, _lastRam: -9,
+  };
+  v1.onDeath = v2.onDeath = (dead) => {
+    if (G.state === 'fight') {
+      G.state = 'over';
+      hud.showBanner('🏆 WINNER: ' + dead.enemy.name);
+    }
+  };
+
+  document.getElementById('btnCamera').addEventListener('click', () => {
+    G.followed = G.followed === G.v1 ? G.v2 : G.v1;
+    G.snapCamera = false;
+  });
+  document.getElementById('btnTakeover').addEventListener('click', () => setTakeover(true));
+  document.getElementById('btnRelease').addEventListener('click', () => setTakeover(false));
+  document.getElementById('btnRestart').addEventListener('click', () => resetMatch());
+
+  resetMatch();
+  window.__sv = G; // inspection hook
+
+  let firstFrame = true;
+  engine.runRenderLoop(() => {
+    const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+    G.elapsed += dt;
+    step(dt);
+    scene.render();
+    if (firstFrame) {
+      firstFrame = false;
+      overlay.style.display = 'none';
+    }
+  });
+  window.addEventListener('resize', () => engine.resize());
+}
+
+function step(dt) {
+  const { v1, v2 } = G;
+  // Control sources
+  for (const [veh, ai] of [[v1, G.ai1], [v2, G.ai2]]) {
+    if (veh === G.playerControlled) G.input.apply(veh, dt);
+    else ai.update(dt);
+  }
+  v1.update(dt);
+  v2.update(dt);
+  ramCheck();
+  G.combat.update(dt);
+  G.pickups.update(dt, [v1, v2], G.elapsed);
+  updateCamera(dt);
+  // FPS + auto quality drop under 30 FPS
+  G._frames++;
+  G._acc += dt;
+  if (G._acc >= 1) {
+    G.fps = Math.round(G._frames / G._acc);
+    G._frames = 0;
+    G._acc = 0;
+    if (G.fps < 30) G._lowT++;
+    else G._lowT = 0;
+    if (G._lowT >= 2 && G._qLevel < 2) {
+      G._qLevel++;
+      G._lowT = 0;
+      if (G._qLevel === 1) {
+        G.engine.setHardwareScalingLevel(1);
+        G.combat.setQuality(1);
+      } else {
+        G.engine.setHardwareScalingLevel(1.5);
+        G.scene.shadowsEnabled = false;
+        G.combat.setQuality(2);
+      }
+    }
+  }
+  const other = G.followed === G.v1 ? G.v2 : G.v1;
+  G.hud.update(G.followed, other, G.playerControlled === null, G.fps, G.pickups);
+}
+
+function ramCheck() {
+  const { v1, v2 } = G;
+  if (!v1.alive || !v2.alive) return;
+  const dx = v2.pos.x - v1.pos.x;
+  const dz = v2.pos.z - v1.pos.z;
+  const rr = v1.radius + v2.radius;
+  const d2 = dx * dx + dz * dz;
+  if (d2 >= rr * rr || d2 === 0) return;
+  const d = Math.sqrt(d2);
+  const nx = dx / d;
+  const nz = dz / d;
+  const push = (rr - d) / 2;
+  v1.pos.x -= nx * push;
+  v1.pos.z -= nz * push;
+  v2.pos.x += nx * push;
+  v2.pos.z += nz * push;
+  // Closing speed along the contact normal → ram damage.
+  const v1x = Math.sin(v1.heading) * v1.speed;
+  const v1z = Math.cos(v1.heading) * v1.speed;
+  const v2x = Math.sin(v2.heading) * v2.speed;
+  const v2z = Math.cos(v2.heading) * v2.speed;
+  const closing = (v1x - v2x) * nx + (v1z - v2z) * nz;
+  const now = performance.now() / 1000;
+  if (closing > 3 && now - G._lastRam > 0.4) {
+    G._lastRam = now;
+    const dmg = closing * 5;
+    const mid = v1.pos.clone(); mid.x += nx * v1.radius; mid.z += nz * v1.radius; mid.y += 1;
+    G.combat.sparks(mid);
+    v1.takeDamage(dmg, v2.pos, v2);
+    v2.takeDamage(dmg, v1.pos, v1);
+    v1.speed *= 0.72;
+    v2.speed *= 0.72;
+  }
+}
+
+function updateCamera(dt) {
+  const t = G.followed;
+  const fx = Math.sin(t.heading);
+  const fz = Math.cos(t.heading);
+  const desired = new Vector3(
+    t.pos.x - fx * 11.5,
+    t.pos.y + 5.4,
+    t.pos.z - fz * 11.5
+  );
+  const minY = surfaceYAt(desired.x, desired.z, desired.y + 30) + 1.4;
+  if (desired.y < minY) desired.y = minY;
+  if (G.snapCamera) {
+    G.camera.position.copyFrom(desired);
+    G.camTargetPos.copyFrom(t.pos);
+    G.snapCamera = false;
+  } else {
+    const k = 1 - Math.exp(-dt * 3.6);
+    G.camera.position.lerpInPlace(desired, k);
+    const look = new Vector3(t.pos.x + fx * 7, t.pos.y + 1.6, t.pos.z + fz * 7);
+    G.camTargetPos.lerpInPlace(look, 1 - Math.exp(-dt * 5));
+  }
+  G.camera.setTarget(G.camTargetPos);
+}
+
+try {
+  boot();
+} catch (err) {
+  fail(err);
+}
