@@ -756,7 +756,7 @@ function createWedgeRampMesh(spec, name, scene, deckMat, sideMat) {
       normals.push(finalN.x, finalN.y, finalN.z);
       uvs.push(uvList[i][0], uvList[i][1]);
     }
-    if (!flip) {
+    if (flip) {
       indices.push(baseIdx, baseIdx + 1, baseIdx + 2, baseIdx, baseIdx + 2, baseIdx + 3);
     } else {
       indices.push(baseIdx, baseIdx + 2, baseIdx + 1, baseIdx, baseIdx + 3, baseIdx + 2);
@@ -775,7 +775,7 @@ function createWedgeRampMesh(spec, name, scene, deckMat, sideMat) {
       normals.push(finalN.x, finalN.y, finalN.z);
       uvs.push(i === 1 ? 1 : 0, i === 2 ? 1 : 0);
     }
-    if (!flip) {
+    if (flip) {
       indices.push(baseIdx, baseIdx + 1, baseIdx + 2);
     } else {
       indices.push(baseIdx, baseIdx + 2, baseIdx + 1);
