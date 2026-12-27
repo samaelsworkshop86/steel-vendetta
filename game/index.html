@@ -90,11 +90,21 @@
          copy of the reference fan; the round-7 caps (15.5vw etc.) left
          the circles big enough to overlap once the centres tightened.
          Min clamps lowered to match so the ratios hold on narrow
-         screens. Steering diameter unchanged from round 7. */
-      --d-mg: clamp(44px, min(23.3vh, 13.1vw), 150px);
-      --d-spec: clamp(36px, min(16.9vh, 9.5vw), 110px);
-      --d-sec: clamp(34px, min(16vh, 9.0vw), 104px);
-      --d-rev: clamp(30px, min(13.3vh, 7.5vw), 88px);
+         screens. Steering diameter unchanged from round 7.
+         ROUND 11: Aaron's phone verdict on round 9 — cluster tight but
+         the bubbles too small to read. The whole cluster (diameters AND
+         gun-relative offsets, see the round-9/11 position block below)
+         is scaled up x1.20: 15.7/11.4/10.8/9.0 vw, with the vh terms
+         and max clamps scaled to match; min clamps unchanged.
+         x1.34 was the initial ask but does not fit: at x1.34 the MAIN
+         GUN's radius (8.75vw) exceeds its centre's distance from the
+         right edge (8% of width), hanging ~4.3px off-screen at 576px
+         wide. The largest factor keeping the gun fully on-screen is
+         8 / 6.55 = x1.221; x1.20 keeps a small safety margin. */
+      --d-mg: clamp(44px, min(28vh, 15.7vw), 180px);
+      --d-spec: clamp(36px, min(20.3vh, 11.4vw), 132px);
+      --d-sec: clamp(34px, min(19.2vh, 10.8vw), 125px);
+      --d-rev: clamp(30px, min(16vh, 9.0vw), 106px);
       --d-steer: clamp(40px, min(18.4vh, 10.5vw), 120px);
     }
   }
@@ -140,12 +150,20 @@
                   2.8vw BELOW gun centre (was 4.9% of height)
      bottom: calc(15% + Nvw - d/2) puts the centre exactly Nvw above
      the gun's centre height (15% of height). Landscape never matches
-     this query, so the landscape fan is untouched. */
+     this query, so the landscape fan is untouched.
+     ROUND 11 scaled every offset above by x1.20 along with the
+     diameters, so the fan grows around the gun instead of spreading:
+       SPECIAL    15.0vw ABOVE gun centre (was 12.5vw)
+       SECONDARY  11.2% of width LEFT of gun centre (right: 8% + 11.2%),
+                  8.0vw ABOVE gun centre (was 9.3% / 6.7vw)
+       REVERSE    13.4% of width LEFT of gun centre (right: 8% + 13.4%),
+                  3.4vw BELOW gun centre (was 11.2% / 2.8vw) */
   @media (orientation: portrait) {
-    #btnSpecial { bottom:calc(15% + 12.5vw - var(--d-spec) / 2); }
-    #btnSecondary { bottom:calc(15% + 6.7vw - var(--d-sec) / 2); }
-    #btnReverse { right:calc(19.2% - var(--d-rev) / 2);
-      bottom:calc(15% - 2.8vw - var(--d-rev) / 2); }
+    #btnSpecial { bottom:calc(15% + 15vw - var(--d-spec) / 2); }
+    #btnSecondary { right:calc(19.2% - var(--d-sec) / 2);
+      bottom:calc(15% + 8vw - var(--d-sec) / 2); }
+    #btnReverse { right:calc(21.4% - var(--d-rev) / 2);
+      bottom:calc(15% - 3.4vw - var(--d-rev) / 2); }
   }
   body.playing .ctl, body.playing #steerBox { display:flex; }
   body.playing .roundBtn.ctl { display:block; }
@@ -279,7 +297,7 @@
 <!-- Takeover controls: weapon arc bottom-right -->
 <button class="roundBtn ctl" id="btnMg">MAIN<br/>GUN</button>
 <button class="roundBtn ctl" id="btnReverse">REVERSE</button>
-<button class="roundBtn ctl" id="btnSecondary">SECONDARY<span class="badge" id="secBadge">–</span></button>
+<button class="roundBtn ctl" id="btnSecondary">SECONDARY<span class="badge" id="secBadge">0</span></button>
 <button class="roundBtn ctl" id="btnSpecial">SPECIAL<span class="badge" id="specBadge">0</span></button>
 
 <div class="hud" id="hint">AI vs AI demo — tap TAKE OVER to drive &nbsp;•&nbsp; Keys: ◀ ▶ steer · SPACE gun · ↓ reverse · F secondary · G special</div>
