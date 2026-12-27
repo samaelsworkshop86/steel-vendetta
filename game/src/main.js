@@ -17,6 +17,7 @@ import { Pickups } from './pickups.js';
 import { AIDriver } from './ai.js';
 import { PlayerInput } from './input.js';
 import { Hud } from './hud.js';
+import { OcclusionFader } from './occlusion.js';
 import { surfaceYAt } from './world.js';
 
 const overlay = document.getElementById('overlay');
@@ -118,8 +119,11 @@ function boot() {
 
   const hud = new Hud();
   const input = new PlayerInput();
+  // Occlusion see-through fade: structures between camera and a vehicle
+  // fade out (engine layer; clones the arena's materials per mesh).
+  const occlusion = new OcclusionFader(scene);
   G = {
-    engine, scene, camera, arenaHandle, combat, pickups, v1, v2, hud, input,
+    engine, scene, camera, arenaHandle, combat, pickups, v1, v2, hud, input, occlusion,
     ai1: new AIDriver(v1, v2, pickups, 0),
     ai2: new AIDriver(v2, v1, pickups, 0.07),
     followed: v2, // chase camera follows the muscle car by default
@@ -175,6 +179,7 @@ function step(dt) {
   G.combat.update(dt);
   G.pickups.update(dt, [v1, v2], G.elapsed);
   updateCamera(dt);
+  G.occlusion.update(dt, G.camera.position, [v1, v2]);
   // FPS + auto quality drop under 30 FPS
   G._frames++;
   G._acc += dt;
