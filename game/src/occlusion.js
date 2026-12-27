@@ -20,6 +20,28 @@
 //    full opacity. Alpha eases toward its target every frame.
 //  - The ground, sky, markers, decals and fence are never faded.
 //
+// FIX (fix-round-3b): Material.clone() does NOT share texture objects.
+// In Babylon 9.40.0, StandardMaterial.clone() goes through
+// SerializationHelper.Clone (Materials/standardMaterial.pure.js), which
+// serializes and re-parses the material — every texture slot comes back
+// holding a NEW texture instance. For the arena's procedural
+// DynamicTextures that copy is dead: live probe of the round-3 build
+// showed the clone's diffuseTexture is a different object from the
+// source's (uniqueId 2602 vs 8) and its isReady() returns false forever,
+// while the source texture reports ready. A material whose texture never
+// becomes ready never enters the render path: on a fresh test mesh the
+// round-3 clone rendered NOTHING AT ALL, and on the already-rendering
+// arena meshes the draw state built for the original material kept
+// drawing — opaque, ignoring every alpha write. The fader's state was
+// perfect (targets and material.alpha moved exactly as designed, proven
+// live); the writes simply never reached a pixel. Round 3's NullEngine
+// harness could not see this because it only asserted .alpha VALUES.
+// Fix: after cloning, rebind every texture slot on the clone to the
+// SOURCE material's texture object (same reference). All scalar/color
+// properties still come from the clone, so the look is unchanged; the
+// clone becomes a normal ready material and .alpha blends as intended.
+// Verified with real rendering — see fix-round-3b/FIX_NOTES.md.
+//
 // Babylon APIs used (all verified against @babylonjs/core@9.40.0 sources):
 //  - Ray(origin, direction, length) with mutable origin/direction/length
 //    fields (Culling/ray.core.js), imported from Culling/ray, which also
@@ -30,8 +52,9 @@
 //    (Maths/math.vector.pure.js).
 //  - Material.clone(name) (Materials/material.pure.js) and
 //    Material.unfreeze(); StandardMaterial.needAlphaBlending() turns
-//    true as soon as alpha < 1, so setting .alpha is all it takes to
-//    move a mesh into the blended pass and back.
+//    true as soon as alpha < 1, so once the material is genuinely ready
+//    (see the fix above), setting .alpha is all it takes to move a mesh
+//    into the blended pass and back.
 import { Ray } from '@babylonjs/core/Culling/ray';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 
@@ -70,6 +93,22 @@ const OCCLUDABLE_NAMES = new Set([
   'barrels_blue_instanced',
 ]);
 
+// Every texture slot a StandardMaterial can hold in 9.40.0 (verified in
+// Materials/standardMaterial.pure.js). After clone(), each slot is
+// rebound to the source material's texture object — see the fix note in
+// the header. Slots the source leaves null stay null.
+const TEXTURE_SLOTS = [
+  'diffuseTexture',
+  'ambientTexture',
+  'opacityTexture',
+  'bumpTexture',
+  'emissiveTexture',
+  'specularTexture',
+  'lightmapTexture',
+  'reflectionTexture',
+  'refractionTexture',
+];
+
 export class OcclusionFader {
   constructor(scene) {
     this.scene = scene;
@@ -83,7 +122,16 @@ export class OcclusionFader {
       // stripes and background cranes) and freezes them, so fading the
       // shared material would fade unrelated meshes — and a frozen
       // material is not ours to mutate anyway.
-      const mat = mesh.material.clone(mesh.name + '_fade');
+      const srcMat = mesh.material;
+      const mat = srcMat.clone(mesh.name + '_fade');
+      // FIX (fix-round-3b): clone() deep-copies textures through
+      // serialization; the copied DynamicTextures never become ready,
+      // which silently disconnects the clone from the render path (see
+      // header). Rebind the source's own texture objects so the clone
+      // renders — and blends — exactly like the source.
+      for (const slot of TEXTURE_SLOTS) {
+        if (slot in mat && slot in srcMat) mat[slot] = srcMat[slot];
+      }
       mat.unfreeze();
       mat.alpha = 1;
       mesh.material = mat;
