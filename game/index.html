@@ -49,56 +49,69 @@
   .roundBtn .badge { position:absolute; top:-6px; right:-6px; min-width:24px; height:24px; border-radius:12px;
     background:#ffb300; color:#111; font-size:14px; font-weight:900; line-height:24px; text-align:center; padding:0 4px;
     border:2px solid #fff; text-shadow:none; }
-  /* Touch-control sizing is viewport-relative (vmin = 1% of the smaller
-     viewport dimension) so the signed-off layout scales with the phone
-     instead of being tuned to one wide window. Weapon buttons are placed
-     by their CENTRE (dx = distance from the right edge, dy = distance from
-     the bottom edge, both in vmin), matching the approved reference:
-     MAIN GUN big in the bottom-right corner, REVERSE low-left of it,
-     SECONDARY up-left, SPECIAL at the top of the arc on the right edge. */
+  /* Touch-control geometry — ROUND 7. Measured directly off Aaron's
+     reference HUD image (visual grounding, Dec 27, 2026). Every button is
+     placed by its CENTRE: horizontal offset = % of viewport WIDTH from
+     the named edge, vertical offset = % of viewport HEIGHT from the
+     bottom, diameter = % of viewport HEIGHT. Each centre is derived from
+     the button's own diameter variable, so centres stay exact even where
+     a diameter clamp binds.
+       MAIN GUN   centre  8.0% from RIGHT, 15.0% from BOTTOM, dia 23.3%
+       SPECIAL    centre  8.0% from RIGHT, 37.3% from BOTTOM, dia 16.9%
+       SECONDARY  centre 17.3% from RIGHT, 26.9% from BOTTOM, dia 16.0%
+       REVERSE    centre 19.3% from RIGHT, 10.1% from BOTTOM, dia 13.3%
+       LEFT       centre  6.7% from LEFT,  13.8% from BOTTOM, dia 18.3%
+       RIGHT      centre 18.1% from LEFT,  13.8% from BOTTOM, dia 18.5%
+     (Steering uses one shared diameter, 18.4%, inside the ±2pt tolerance
+     of both reference values.) The shape is a wide fan: SPECIAL high on
+     the right edge, SECONDARY pushed well in-left, REVERSE small and
+     low-left of the gun.
+     Portrait keeps the SAME fan — centres at the same % coordinates —
+     only the diameters are capped against viewport WIDTH so the fan
+     scales to fit a narrow screen instead of overflowing it. There is
+     no rotate pill and no vertical-column fallback anymore. */
   :root {
-    --ctl-edge: clamp(10px, 3vmin, 22px);
-    --ctl-gap: clamp(6px, 2vmin, 16px);
-    --btn-steer: clamp(54px, 19vmin, 92px);
-    --btn-mg: clamp(78px, 26vmin, 124px);
-    --btn-rev: clamp(48px, 14vmin, 72px);
-    --btn-sec: clamp(52px, 17vmin, 80px);
-    --btn-spec: clamp(54px, 18vmin, 84px);
+    --d-mg: clamp(80px, 23.3vh, 150px);
+    --d-spec: clamp(52px, 16.9vh, 110px);
+    --d-sec: clamp(50px, 16vh, 104px);
+    --d-rev: clamp(44px, 13.3vh, 88px);
+    --d-steer: clamp(56px, 18.4vh, 120px);
+  }
+  @media (orientation: portrait) {
+    :root {
+      --d-mg: clamp(52px, min(23.3vh, 15.5vw), 150px);
+      --d-spec: clamp(46px, min(16.9vh, 11.3vw), 110px);
+      --d-sec: clamp(44px, min(16vh, 10.7vw), 104px);
+      --d-rev: clamp(40px, min(13.3vh, 8.9vw), 88px);
+      --d-steer: clamp(40px, min(18.4vh, 10.5vw), 120px);
+    }
   }
   /* The four weapon buttons must be position:fixed like .ctl intends, but
      .roundBtn's position:relative (same specificity, later in the sheet)
      was winning the cascade, leaving them in document flow next to the
      steering box with right/bottom acting as small relative shifts.
      ID selectors outrank both, so pin them here. (Steering buttons stay
-     relative inside the fixed #steerBox so their badges anchor to them.) */
-  #btnMg, #btnReverse, #btnSecondary, #btnSpecial { position:fixed; }
-  #steerBox { left:var(--ctl-edge); bottom:var(--ctl-edge); display:none; gap:var(--ctl-gap); }
-  #steerBox .roundBtn { width:var(--btn-steer); height:var(--btn-steer); font-size:clamp(24px, 8vmin, 38px); }
-  #btnMg { right:var(--ctl-edge); bottom:var(--ctl-edge); width:var(--btn-mg); height:var(--btn-mg);
-    font-size:clamp(13px, 4.2vmin, 19px); background:rgba(150,30,20,.66); }
-  #btnReverse { right:calc(37vmin - var(--btn-rev) / 2); bottom:calc(12vmin - var(--btn-rev) / 2);
-    width:var(--btn-rev); height:var(--btn-rev); font-size:clamp(9px, 2.7vmin, 12px); }
-  #btnSecondary { right:calc(33.5vmin - var(--btn-sec) / 2); bottom:calc(31vmin - var(--btn-sec) / 2);
-    width:var(--btn-sec); height:var(--btn-sec); font-size:clamp(9px, 2.5vmin, 12px); }
-  #btnSpecial { right:calc(16vmin - var(--btn-spec) / 2); bottom:calc(42vmin - var(--btn-spec) / 2);
-    width:var(--btn-spec); height:var(--btn-spec); font-size:clamp(9px, 2.5vmin, 12px); background:rgba(90,40,160,.66); }
-  /* Portrait: a side-by-side arc cannot fit a narrow screen, so the weapon
-     buttons restack into a single column hugging the right edge (same
-     bottom-to-top order: MAIN GUN, REVERSE, SECONDARY, SPECIAL) and a
-     rotate hint is shown. Landscape is the designed layout. */
-  #rotateHint { position:fixed; z-index:11; left:50%; bottom:30px; transform:translateX(-50%);
-    display:none; pointer-events:none; font-size:12px; font-weight:800; letter-spacing:.08em;
-    background:rgba(10,16,24,.72); border:2px solid rgba(255,255,255,.6); color:#fff;
-    padding:6px 12px; border-radius:10px; text-shadow:0 1px 2px #000; white-space:nowrap; }
-  @media (orientation: portrait) {
-    #rotateHint { display:block; bottom:calc(var(--ctl-edge) + var(--btn-steer) + 8px); }
-    #btnReverse { right:calc(16vmin - var(--btn-rev) / 2);
-      bottom:calc(var(--ctl-edge) + var(--btn-mg) + var(--ctl-gap)); }
-    #btnSecondary { right:calc(16vmin - var(--btn-sec) / 2);
-      bottom:calc(var(--ctl-edge) + var(--btn-mg) + var(--ctl-gap) + var(--btn-rev) + var(--ctl-gap)); }
-    #btnSpecial { right:calc(16vmin - var(--btn-spec) / 2);
-      bottom:calc(var(--ctl-edge) + var(--btn-mg) + var(--ctl-gap) + var(--btn-rev) + var(--ctl-gap) + var(--btn-sec) + var(--ctl-gap)); }
-  }
+     relative inside the fixed #steerBox so their badges anchor to them.)
+     box-sizing:border-box makes the declared width the rendered diameter
+     (border included), so measured circles match the variables exactly. */
+  #btnMg, #btnReverse, #btnSecondary, #btnSpecial { position:fixed; box-sizing:border-box; }
+  /* Steering: the box's left/bottom put the LEFT button's centre on its
+     reference point; the gap is derived (18.1% - 6.7% - one diameter) so
+     the RIGHT button's centre lands on its reference point too. */
+  #steerBox { left:calc(6.7% - var(--d-steer) / 2); bottom:calc(13.8% - var(--d-steer) / 2);
+    display:none; gap:max(0px, calc(11.4vw - var(--d-steer))); }
+  #steerBox .roundBtn { width:var(--d-steer); height:var(--d-steer); box-sizing:border-box;
+    font-size:calc(var(--d-steer) * 0.42); }
+  #btnMg { right:calc(8% - var(--d-mg) / 2); bottom:calc(15% - var(--d-mg) / 2);
+    width:var(--d-mg); height:var(--d-mg);
+    font-size:calc(var(--d-mg) * 0.19); background:rgba(150,30,20,.66); }
+  #btnReverse { right:calc(19.3% - var(--d-rev) / 2); bottom:calc(10.1% - var(--d-rev) / 2);
+    width:var(--d-rev); height:var(--d-rev); font-size:calc(var(--d-rev) * 0.17); }
+  #btnSecondary { right:calc(17.3% - var(--d-sec) / 2); bottom:calc(26.9% - var(--d-sec) / 2);
+    width:var(--d-sec); height:var(--d-sec); font-size:calc(var(--d-sec) * 0.155); }
+  #btnSpecial { right:calc(8% - var(--d-spec) / 2); bottom:calc(37.3% - var(--d-spec) / 2);
+    width:var(--d-spec); height:var(--d-spec); font-size:calc(var(--d-spec) * 0.17);
+    background:rgba(90,40,160,.66); }
   body.playing .ctl, body.playing #steerBox { display:flex; }
   body.playing .roundBtn.ctl { display:block; }
   /* Winner / status banner */
@@ -111,6 +124,35 @@
   #overlayTitle { font-size:26px; font-weight:900; letter-spacing:.1em; }
   #overlayMsg { font-size:14px; opacity:.85; max-width:520px; white-space:pre-wrap; }
   #hint { bottom:6px; left:50%; transform:translateX(-50%); font-size:11px; opacity:.75; text-shadow:0 1px 2px #000; white-space:nowrap; }
+  /* Short viewports (landscape phones): drop the system-button row a
+     touch and push the winner banner lower so the two never overlap. */
+  @media (max-height: 480px) {
+    #sysButtons { top:44px; }
+    #banner { top:32%; }
+  }
+  /* Narrow screens (phones in portrait): keep the top row readable and
+     non-overlapping — health label on one line, FPS fully visible
+     top-centre, minimap scaled down, and the CAMERA / TAKE OVER /
+     RELEASE / RESTART row wrapped clear of both the minimap and the
+     winner banner. Locked arrangement unchanged: health top-LEFT,
+     minimap top-RIGHT, FPS top-CENTRE. */
+  @media (max-width: 700px) {
+    #healthWrap { width:min(230px, 40vw); }
+    #healthLabel { font-size:10.5px; letter-spacing:.03em; white-space:nowrap; }
+    #healthText { font-size:11px; }
+    #fpsBox { font-size:13px; padding:2px 8px; }
+    #minimap { width:min(148px, 24vw); height:min(148px, 24vw); }
+    #sysButtons { top:46px; flex-wrap:wrap; justify-content:center; max-width:46vw; row-gap:6px; }
+    .sysBtn { font-size:11px; padding:6px 9px; }
+    #enemyWrap { top:150px; }
+    #banner { top:26%; width:94vw; }
+    #bannerTitle { font-size:min(38px, 9vw); }
+    #hint { white-space:normal; width:94vw; text-align:center; }
+  }
+  @media (max-width: 480px) {
+    .sysBtn { font-size:10px; padding:5px 8px; }
+    #banner { top:31%; }
+  }
 </style>
 <script type="importmap">
 {
@@ -205,10 +247,34 @@
 <button class="roundBtn ctl" id="btnSecondary">SECONDARY<span class="badge" id="secBadge">–</span></button>
 <button class="roundBtn ctl" id="btnSpecial">SPECIAL<span class="badge" id="specBadge">0</span></button>
 
-<div id="rotateHint">↻ ROTATE DEVICE</div>
-
 <div class="hud" id="hint">AI vs AI demo — tap TAKE OVER to drive &nbsp;•&nbsp; Keys: ◀ ▶ steer · SPACE gun · ↓ reverse · F secondary · G special</div>
 
 <script type="module" src="./src/main.js"></script>
+<script>
+  // Round 7 (minimal JS, flagged in FIX_NOTES): on TAKE OVER — a real
+  // user gesture — try to give the player a landscape screen: request
+  // fullscreen, then lock orientation to landscape. Both attempts are
+  // best-effort inside try/catch; any failure is silent and the portrait
+  // fan layout in the stylesheet remains the fallback. This only ADDS a
+  // listener alongside the game's own handler; TAKE OVER behaviour
+  // itself still lives in src/main.js.
+  (function () {
+    var btn = document.getElementById('btnTakeover');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      try {
+        var root = document.documentElement;
+        if (root.requestFullscreen) {
+          var fs = root.requestFullscreen();
+          if (fs && fs.catch) fs.catch(function () {});
+        }
+        if (screen.orientation && screen.orientation.lock) {
+          var lk = screen.orientation.lock('landscape');
+          if (lk && lk.catch) lk.catch(function () {});
+        }
+      } catch (e) { /* silent — portrait fan is the fallback */ }
+    });
+  })();
+</script>
 </body>
 </html>
