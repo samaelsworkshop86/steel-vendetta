@@ -250,31 +250,5 @@
 <div class="hud" id="hint">AI vs AI demo — tap TAKE OVER to drive &nbsp;•&nbsp; Keys: ◀ ▶ steer · SPACE gun · ↓ reverse · F secondary · G special</div>
 
 <script type="module" src="./src/main.js"></script>
-<script>
-  // Round 7 (minimal JS, flagged in FIX_NOTES): on TAKE OVER — a real
-  // user gesture — try to give the player a landscape screen: request
-  // fullscreen, then lock orientation to landscape. Both attempts are
-  // best-effort inside try/catch; any failure is silent and the portrait
-  // fan layout in the stylesheet remains the fallback. This only ADDS a
-  // listener alongside the game's own handler; TAKE OVER behaviour
-  // itself still lives in src/main.js.
-  (function () {
-    var btn = document.getElementById('btnTakeover');
-    if (!btn) return;
-    btn.addEventListener('click', function () {
-      try {
-        var root = document.documentElement;
-        if (root.requestFullscreen) {
-          var fs = root.requestFullscreen();
-          if (fs && fs.catch) fs.catch(function () {});
-        }
-        if (screen.orientation && screen.orientation.lock) {
-          var lk = screen.orientation.lock('landscape');
-          if (lk && lk.catch) lk.catch(function () {});
-        }
-      } catch (e) { /* silent — portrait fan is the fallback */ }
-    });
-  })();
-</script>
 </body>
 </html>
