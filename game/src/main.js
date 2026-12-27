@@ -135,6 +135,10 @@ function boot() {
     fps: 0, _frames: 0, _acc: 0, _lowT: 0, _qLevel: 0, _lastRam: -9,
   };
   v1.onDeath = v2.onDeath = (dead) => {
+    // Round 13: the loser's body is removed from the arena, so if the
+    // camera was following it, follow the winner instead of staring
+    // at the empty spot where it exploded.
+    if (G.followed === dead) G.followed = dead.enemy;
     if (G.state === 'fight') {
       G.state = 'over';
       hud.showBanner('🏆 WINNER: ' + dead.enemy.name);
