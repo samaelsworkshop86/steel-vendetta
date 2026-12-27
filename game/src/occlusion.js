@@ -48,6 +48,30 @@
 //    build follows the original rule: ramps ARE fadeable, as individual
 //    structures, under the same per-structure rule as buildings,
 //    containers, walls and the overpass decks.
+//  - Round 10 (this file): the fader's HIDING TEST changed. Round 6's
+//    single ray from the camera to the vehicle's CENTRE false-fired on
+//    large structures near the CAMERA end of the sight-line: the centre
+//    ray clipped a big foreground structure's volume (a pillar, a
+//    container corner at the screen edge) while the vehicle was plainly
+//    visible beside it, and the structure faded with no car hidden
+//    behind it (confirmed in live play of the shipped round-6 build,
+//    Dec 27, 2026). Two guards now decide "hiding":
+//      (1) MULTI-POINT TEST — rays are cast to FIVE points on the
+//          vehicle (its centre plus the four top corners of its world
+//          bounding box; the box top is the vehicle's structural body
+//          height, not its antenna tip — see _aimPoints). A structure
+//          may fade for a vehicle only if it blocks AT LEAST 3 of the
+//          5 sight-lines for that SAME vehicle — i.e. the vehicle is
+//          genuinely mostly hidden. A structure blocking only 1–2
+//          lines (a clip, a graze, a near-camera edge intrusion)
+//          stays solid.
+//      (2) CAMERA-END EXCLUSION — intersections in the first 20% of a
+//          ray's camera-to-vehicle distance are ignored: a structure
+//          at the camera's elbow never triggers a fade.
+//    Everything else is unchanged from round 6: per-structure fade
+//    units, 0.1 s tick, 0.25 target alpha, ~0.3 s ease, and the
+//    vehicle-end stop-short (hits within VEHICLE_MARGIN of the aim
+//    point don't count), now applied per sight-line.
 //  - The ground, sky, markers, decals and fence are never faded.
 import { Ray } from '@babylonjs/core/Culling/ray';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
@@ -55,10 +79,17 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 
 const FADE_ALPHA = 0.25; // clearly visible see-through, per Aaron's spec
-const TICK_SECONDS = 0.1; // ray-cast cadence (max 2 rays per tick)
+const TICK_SECONDS = 0.1; // ray-cast cadence (max 10 rays per tick, round 10)
 const VEHICLE_MARGIN = 3.2; // ignore hits this close to the vehicle itself
 const AIM_HEIGHT = 1.2; // aim at the vehicle body centre (matches combat.js)
 const SMOOTH_RATE = 9; // exponential approach rate for alpha (per second)
+// Round 10 hiding test: a structure fades for a vehicle only if it
+// blocks at least MIN_BLOCKED_POINTS of the SIGHTLINE_COUNT sight-lines
+// (centre + 4 bounding-box top corners) to that same vehicle, and hits
+// in the first CAMERA_END_FRACTION of any sight-line never count.
+const SIGHTLINE_COUNT = 5;
+const MIN_BLOCKED_POINTS = 3;
+const CAMERA_END_FRACTION = 0.2;
 
 // The arena's merged static meshes that can legitimately block the view.
 // Deliberately NOT included: arena_ground / outer_ground / hazard pit
@@ -283,9 +314,13 @@ export class OcclusionFader {
       if (mesh.thinInstanceCount > 0) this._splitInstances(mesh);
       else this._splitMerged(mesh);
     }
-    // Reused ray + scratch vector: no per-frame allocation in the hot path.
+    // Reused ray + scratch vectors: no per-frame allocation in the hot path.
     this._ray = new Ray(new Vector3(0, 0, 0), new Vector3(0, 0, 1), 1);
     this._aim = new Vector3();
+    // The 5 sight-line aim points (centre + 4 bounding-box top corners),
+    // refilled per vehicle per tick by _aimPoints().
+    this._pts = [];
+    for (let i = 0; i < SIGHTLINE_COUNT; i++) this._pts.push(new Vector3());
     this._timer = 0;
     this._predicate = (mesh) => this._byMesh.has(mesh);
   }
@@ -402,22 +437,96 @@ export class OcclusionFader {
     if (!cameraPosition || !vehicles) return;
     for (const v of vehicles) {
       if (!v || !v.pos) continue;
-      this._aim.copyFrom(v.pos);
-      this._aim.y += AIM_HEIGHT;
-      this._aim.subtractToRef(cameraPosition, this._ray.direction);
+      // A structure fades for THIS vehicle only if it blocks at least
+      // MIN_BLOCKED_POINTS of this vehicle's 5 sight-lines (round 10).
+      const counts = this._blockedCounts(cameraPosition, v);
+      for (const [e, n] of counts) {
+        if (n >= MIN_BLOCKED_POINTS) e.target = FADE_ALPHA;
+      }
+    }
+  }
+
+  /**
+   * Fill this._pts with the vehicle's 5 sight-line aim points: its
+   * centre (pos + AIM_HEIGHT, as before) plus the four TOP corners of
+   * its world bounding box. The box's footprint (min/max X/Z) comes
+   * from the vehicle rig's root hierarchy when available, so it
+   * follows the vehicle's real orientation; otherwise it is
+   * synthesised from the vehicle's own radius/height footprint spec.
+   *
+   * The box TOP is the vehicle's structural body height (v.height —
+   * the collider height the engine itself assigns the vehicle), NOT
+   * the hierarchy box's raw top: the raw hierarchy top is an antenna /
+   * roof-cannon tip (measured in the rig: muscle car raw top 3.1 vs
+   * body height 1.9; pickup raw top 4.03 vs body height 2.7). Corner
+   * rays aimed at an antenna tip stay above ~3 units for their whole
+   * flight, so a standard 3-unit container could NEVER block 3 of 5
+   * lines no matter how completely it hides the car's body — the test
+   * would measure "is the antenna hidden" instead of "is the car
+   * hidden". Clamping the top to the body height keeps the test about
+   * the vehicle's body, which is what Aaron's rule is about.
+   */
+  _aimPoints(v) {
+    const pts = this._pts;
+    pts[0].copyFrom(v.pos);
+    pts[0].y += AIM_HEIGHT;
+    let minX, maxX, minZ, maxZ, topY;
+    const root = v.rig && v.rig.root;
+    if (root && typeof root.getHierarchyBoundingVectors === 'function') {
+      const bb = root.getHierarchyBoundingVectors(true);
+      minX = bb.min.x; maxX = bb.max.x;
+      minZ = bb.min.z; maxZ = bb.max.z;
+      topY = bb.max.y;
+      if (typeof v.height === 'number' && v.height > 0) {
+        topY = Math.min(topY, v.pos.y + v.height);
+      }
+    } else {
+      const r = v.radius || 2.5;
+      const h = v.height || 1.9;
+      minX = v.pos.x - r; maxX = v.pos.x + r;
+      minZ = v.pos.z - r; maxZ = v.pos.z + r;
+      topY = v.pos.y + h;
+    }
+    pts[1].set(minX, topY, minZ);
+    pts[2].set(minX, topY, maxZ);
+    pts[3].set(maxX, topY, minZ);
+    pts[4].set(maxX, topY, maxZ);
+    return pts;
+  }
+
+  /**
+   * Cast the 5 sight-lines from the camera to one vehicle and return a
+   * Map of fade entry -> number of sight-lines that entry blocks.
+   * A hit counts only inside the guarded window of its own ray:
+   * beyond the camera-end exclusion (first CAMERA_END_FRACTION of the
+   * ray, and never closer than 0.3) and short of the vehicle-end
+   * stop-short (VEHICLE_MARGIN before the aim point) — the round-6
+   * window, extended with the round-10 camera-end guard and applied
+   * per sight-line.
+   */
+  _blockedCounts(cameraPosition, v) {
+    const counts = new Map();
+    const pts = this._aimPoints(v);
+    for (let i = 0; i < pts.length; i++) {
+      pts[i].subtractToRef(cameraPosition, this._ray.direction);
       const dist = this._ray.direction.length();
       if (dist <= VEHICLE_MARGIN + 0.5) continue; // camera on top of vehicle
       this._ray.direction.normalizeToRef(this._ray.direction);
       this._ray.origin.copyFrom(cameraPosition);
       this._ray.length = dist;
-      const limit = dist - VEHICLE_MARGIN;
+      const near = Math.max(0.3, dist * CAMERA_END_FRACTION);
+      const far = dist - VEHICLE_MARGIN;
+      if (far <= near) continue;
       const hits = this.scene.multiPickWithRay(this._ray, this._predicate);
+      const seen = new Set();
       for (const h of hits) {
         if (!h || !h.hit || !h.pickedMesh) continue;
-        if (h.distance <= 0.3 || h.distance >= limit) continue;
+        if (h.distance <= near || h.distance >= far) continue;
         const e = this._byMesh.get(h.pickedMesh);
-        if (e) e.target = FADE_ALPHA;
+        if (e) seen.add(e);
       }
+      for (const e of seen) counts.set(e, (counts.get(e) || 0) + 1);
     }
+    return counts;
   }
 }
