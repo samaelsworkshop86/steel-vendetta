@@ -1,7 +1,7 @@
 // Vehicle controller: wraps a Studio vehicle rig (used as-is) with arcade
 // driving on the arena surfaces, weapon state, and the locked economy rules.
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
-import { surfaceYAt, collideCircle, wrapAngle, clamp } from './world.js';
+import { surfaceYAt, collideVehicle, wrapAngle, clamp } from './world.js';
 
 export const MAX_HP = 1000;
 const MAX_SPEED = 33;
@@ -20,6 +20,13 @@ export class Vehicle {
     this.pos = rig.root.position;
     if (kind === 'pickup') {
       this.radius = Math.max(rig.collider.halfWidth, rig.collider.halfLength) * 0.88;
+      // Round 12 (E2): collision footprint = the rig's MEASURED visual box
+      // (collider-audit drive-results: halfWidth 1.59 at the chained tires,
+      // nose 3.27 ahead of centre in the audit's head-on drive test; the
+      // model's own spec halfWidth/halfLength are 1.24 / 3.05). `radius`
+      // above is kept only for combat hit tests / occlusion aim sizing.
+      this.halfW = 1.59;
+      this.halfL = 3.27;
       this.height = rig.collider.halfHeight * 2;
       this.tilt = rig.bodyTilt;
       this.turret = rig.turretPivot;
@@ -30,6 +37,10 @@ export class Vehicle {
     } else {
       // Model 2's rig exports no collider spec; fixed footprint for the car.
       this.radius = 2.5;
+      // Round 12 (E2): collision footprint from the audit's measured visual
+      // bounding box of the real rig (halfWidth 1.32, halfLength 2.92).
+      this.halfW = 1.32;
+      this.halfL = 2.92;
       this.height = 1.9;
       this.tilt = rig.chassisNode;
       this.turret = rig.cannonPivot;
@@ -220,17 +231,25 @@ export class Vehicle {
     // Move
     const fx = Math.sin(this.heading);
     const fz = Math.cos(this.heading);
+    const prevX = this.pos.x;
+    const prevZ = this.pos.z;
     this.pos.x += fx * this.speed * dt;
     this.pos.z += fz * this.speed * dt;
-    const hit = collideCircle(this.pos, this.radius, this.pos.y, this.height);
+    // Surface hint for the deck-seam rule in collideVehicle: the drivable
+    // surface at the position we are moving INTO (E4-gated like below).
+    const surfHint = surfaceYAt(this.pos.x, this.pos.z, this.pos.y, { px: prevX, pz: prevZ });
+    const hit = collideVehicle(this.pos, this.halfW, this.halfL, this.heading, this.pos.y, this.height, surfHint);
     if (hit && now - this.lastWallHit > 0.22 && Math.abs(this.speed) > 7) {
       this.lastWallHit = now;
       this.speed *= 0.45;
-      const nose = this.pos.clone(); nose.x += fx * this.radius; nose.z += fz * this.radius; nose.y += 1;
+      const nose = this.pos.clone(); nose.x += fx * this.halfL; nose.z += fz * this.halfL; nose.y += 1;
       this.combat.sparks(nose);
     }
-    // Surface following / falling
-    const gy = surfaceYAt(this.pos.x, this.pos.z, this.pos.y);
+    // Surface following / falling. `move` carries the pre-move position so
+    // surfaceYAt can refuse wedge heights entered through a side (E4); the
+    // step is measured from the position collision actually left us at.
+    const move = { px: prevX, pz: prevZ };
+    const gy = surfaceYAt(this.pos.x, this.pos.z, this.pos.y, move);
     if (this.grounded) {
       if (gy < this.pos.y - 0.45) {
         this.grounded = false;
@@ -258,13 +277,17 @@ export class Vehicle {
       let targetPitch;
       let targetRoll = 0;
       if (this.grounded) {
-        const yF = surfaceYAt(this.pos.x + fx * 2.6, this.pos.z + fz * 2.6, this.pos.y);
-        const yB = surfaceYAt(this.pos.x - fx * 2.6, this.pos.z - fz * 2.6, this.pos.y);
+        // Probes are gated from the vehicle centre (E4): a probe point that
+        // falls inside a wedge through its side reads ground, not the
+        // wedge's side height, so the body doesn't tilt toward a wall.
+        const cm = { px: this.pos.x, pz: this.pos.z };
+        const yF = surfaceYAt(this.pos.x + fx * 2.6, this.pos.z + fz * 2.6, this.pos.y, cm);
+        const yB = surfaceYAt(this.pos.x - fx * 2.6, this.pos.z - fz * 2.6, this.pos.y, cm);
         targetPitch = Math.atan2(yB - yF, 5.2);
         const rx = Math.cos(this.heading);
         const rz = -Math.sin(this.heading);
-        const yR = surfaceYAt(this.pos.x + rx * 1.4, this.pos.z + rz * 1.4, this.pos.y);
-        const yL = surfaceYAt(this.pos.x - rx * 1.4, this.pos.z - rz * 1.4, this.pos.y);
+        const yR = surfaceYAt(this.pos.x + rx * 1.4, this.pos.z + rz * 1.4, this.pos.y, cm);
+        const yL = surfaceYAt(this.pos.x - rx * 1.4, this.pos.z - rz * 1.4, this.pos.y, cm);
         targetRoll = Math.atan2(yR - yL, 2.8) - this.steerVis * 0.05 * speedFactor;
       } else {
         targetPitch = clamp(-this.vy * 0.012, -0.2, 0.35);
