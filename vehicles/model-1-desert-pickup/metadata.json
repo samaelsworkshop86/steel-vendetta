@@ -1,0 +1,6 @@
+{
+  "name": "STEEL VENDETTA — Model 1 Test",
+  "description": "Phone-first drivable 3D Babylon.js vehicle test featuring the armored tan desert pickup, showcase orbit camera, and four working weapons.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

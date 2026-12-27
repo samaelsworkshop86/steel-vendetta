@@ -1,0 +1,6 @@
+{
+  "name": "STEEL VENDETTA — Model 2 Test",
+  "description": "Phone-first drivable 3D combat muscle car test built in Babylon.js with working weapons, destructible test yard targets, and showcase viewer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
