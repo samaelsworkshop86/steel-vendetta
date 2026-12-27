@@ -253,9 +253,9 @@ function updateCamera(dt) {
     G.snapCamera = false;
   } else {
     const k = 1 - Math.exp(-dt * 3.6);
-    G.camera.position.lerpInPlace(desired, k);
+    Vector3.LerpToRef(G.camera.position, desired, k, G.camera.position);
     const look = new Vector3(t.pos.x + fx * 7, t.pos.y + 1.6, t.pos.z + fz * 7);
-    G.camTargetPos.lerpInPlace(look, 1 - Math.exp(-dt * 5));
+    Vector3.LerpToRef(G.camTargetPos, look, 1 - Math.exp(-dt * 5), G.camTargetPos);
   }
   G.camera.setTarget(G.camTargetPos);
 }
