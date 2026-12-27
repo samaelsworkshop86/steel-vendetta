@@ -66,10 +66,15 @@
      of both reference values.) The shape is a wide fan: SPECIAL high on
      the right edge, SECONDARY pushed well in-left, REVERSE small and
      low-left of the gun.
-     Portrait keeps the SAME fan — centres at the same % coordinates —
-     only the diameters are capped against viewport WIDTH so the fan
-     scales to fit a narrow screen instead of overflowing it. There is
-     no rotate pill and no vertical-column fallback anymore. */
+     Portrait keeps the SAME fan in landscape. ROUND 9 changed the
+     portrait layout only: on a tall screen the %-of-HEIGHT vertical
+     offsets stretched the fan (SPECIAL floated far above the gun), so
+     in portrait the cluster is now anchored to the MAIN GUN and laid
+     out with the reference's RELATIVE geometry scaled by viewport
+     WIDTH (see the round-9 block after the button rules below), and
+     the portrait diameters are the reference diameters scaled by
+     width too (23.3%H -> 13.1vw at 16:9, etc.). There is no rotate
+     pill and no vertical-column fallback anymore. */
   :root {
     --d-mg: clamp(80px, 23.3vh, 150px);
     --d-spec: clamp(52px, 16.9vh, 110px);
@@ -79,10 +84,17 @@
   }
   @media (orientation: portrait) {
     :root {
-      --d-mg: clamp(52px, min(23.3vh, 15.5vw), 150px);
-      --d-spec: clamp(46px, min(16.9vh, 11.3vw), 110px);
-      --d-sec: clamp(44px, min(16vh, 10.7vw), 104px);
-      --d-rev: clamp(40px, min(13.3vh, 8.9vw), 88px);
+      /* ROUND 9: weapon diameters are the reference diameters scaled
+         by WIDTH (23.3/16.9/16.0/13.3 %H x 0.5625 = 13.1/9.5/9.0/7.5 vw)
+         so the whole cluster — centres and sizes — is one width-scaled
+         copy of the reference fan; the round-7 caps (15.5vw etc.) left
+         the circles big enough to overlap once the centres tightened.
+         Min clamps lowered to match so the ratios hold on narrow
+         screens. Steering diameter unchanged from round 7. */
+      --d-mg: clamp(44px, min(23.3vh, 13.1vw), 150px);
+      --d-spec: clamp(36px, min(16.9vh, 9.5vw), 110px);
+      --d-sec: clamp(34px, min(16vh, 9.0vw), 104px);
+      --d-rev: clamp(30px, min(13.3vh, 7.5vw), 88px);
       --d-steer: clamp(40px, min(18.4vh, 10.5vw), 120px);
     }
   }
@@ -112,6 +124,29 @@
   #btnSpecial { right:calc(8% - var(--d-spec) / 2); bottom:calc(37.3% - var(--d-spec) / 2);
     width:var(--d-spec); height:var(--d-spec); font-size:calc(var(--d-spec) * 0.17);
     background:rgba(90,40,160,.66); }
+  /* ROUND 9 — PORTRAIT ONLY: tight weapon cluster anchored to the gun.
+     Round 7 placed portrait centres with vertical offsets in % of
+     HEIGHT; on a tall portrait screen that stretched the fan
+     vertically (SPECIAL floated ~22% of height above the gun). Here
+     the MAIN GUN keeps its reference anchor (8% from right, 15% from
+     bottom — the base rule above, unchanged) and the other three are
+     placed RELATIVE to the gun's centre using the reference image's
+     own relative geometry converted to % of WIDTH (x 0.5625 at 16:9):
+       SPECIAL    same x as gun, 12.5vw ABOVE gun centre
+                  (was 22.3% of height above it)
+       SECONDARY  9.3% of width LEFT of gun centre (right: 8% + 9.3%),
+                  6.7vw ABOVE gun centre (was 11.9% of height)
+       REVERSE    11.2% of width LEFT of gun centre (right: 8% + 11.2%),
+                  2.8vw BELOW gun centre (was 4.9% of height)
+     bottom: calc(15% + Nvw - d/2) puts the centre exactly Nvw above
+     the gun's centre height (15% of height). Landscape never matches
+     this query, so the landscape fan is untouched. */
+  @media (orientation: portrait) {
+    #btnSpecial { bottom:calc(15% + 12.5vw - var(--d-spec) / 2); }
+    #btnSecondary { bottom:calc(15% + 6.7vw - var(--d-sec) / 2); }
+    #btnReverse { right:calc(19.2% - var(--d-rev) / 2);
+      bottom:calc(15% - 2.8vw - var(--d-rev) / 2); }
+  }
   body.playing .ctl, body.playing #steerBox { display:flex; }
   body.playing .roundBtn.ctl { display:block; }
   /* Winner / status banner */
