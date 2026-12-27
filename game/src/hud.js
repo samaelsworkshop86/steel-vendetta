@@ -84,7 +84,7 @@ export class Hud {
     this.el.fpsBox.textContent = 'FPS ' + fps;
     this.el.fpsBox.style.color = fps >= 30 ? '#eef2f6' : '#ff7a5c';
     // Badges
-    this.el.secBadge.textContent = followed.secondary.shots > 0 ? String(followed.secondary.shots) : '0';
+    this.el.secBadge.textContent = followed.secondary.shots > 0 ? String(followed.secondary.shots) : '–';
     this.el.specBadge.textContent = String(followed.specialCharges);
     // Damage direction (only for the followed vehicle)
     if (followed.lastHitT > this._lastHitShown) {
@@ -123,7 +123,10 @@ export class Hud {
       ctx.stroke();
       ctx.restore();
     };
-    if (other) drawCar(other, other.alive ? '#ff5040' : '#555');
-    drawCar(followed, followed.alive ? '#ffffff' : '#888');
+    // Round 13: a killed vehicle is removed from the arena, so it
+    // leaves the minimap too — no grey ghost marker sitting on the
+    // empty spot where it exploded.
+    if (other && other.alive) drawCar(other, '#ff5040');
+    if (followed.alive) drawCar(followed, '#ffffff');
   }
 }
