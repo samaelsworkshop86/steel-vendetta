@@ -49,12 +49,56 @@
   .roundBtn .badge { position:absolute; top:-6px; right:-6px; min-width:24px; height:24px; border-radius:12px;
     background:#ffb300; color:#111; font-size:14px; font-weight:900; line-height:24px; text-align:center; padding:0 4px;
     border:2px solid #fff; text-shadow:none; }
-  #steerBox { left:14px; bottom:16px; display:none; gap:14px; }
-  #steerBox .roundBtn { width:84px; height:84px; font-size:34px; }
-  #btnMg { right:16px; bottom:16px; width:104px; height:104px; font-size:17px; background:rgba(150,30,20,.66); }
-  #btnReverse { right:118px; bottom:96px; width:70px; height:70px; font-size:11px; }
-  #btnSecondary { right:96px; bottom:168px; width:70px; height:70px; font-size:10px; }
-  #btnSpecial { right:52px; bottom:224px; width:70px; height:70px; font-size:10px; background:rgba(90,40,160,.66); }
+  /* Touch-control sizing is viewport-relative (vmin = 1% of the smaller
+     viewport dimension) so the signed-off layout scales with the phone
+     instead of being tuned to one wide window. Weapon buttons are placed
+     by their CENTRE (dx = distance from the right edge, dy = distance from
+     the bottom edge, both in vmin), matching the approved reference:
+     MAIN GUN big in the bottom-right corner, REVERSE low-left of it,
+     SECONDARY up-left, SPECIAL at the top of the arc on the right edge. */
+  :root {
+    --ctl-edge: clamp(10px, 3vmin, 22px);
+    --ctl-gap: clamp(6px, 2vmin, 16px);
+    --btn-steer: clamp(54px, 19vmin, 92px);
+    --btn-mg: clamp(78px, 26vmin, 124px);
+    --btn-rev: clamp(48px, 14vmin, 72px);
+    --btn-sec: clamp(52px, 17vmin, 80px);
+    --btn-spec: clamp(54px, 18vmin, 84px);
+  }
+  /* The four weapon buttons must be position:fixed like .ctl intends, but
+     .roundBtn's position:relative (same specificity, later in the sheet)
+     was winning the cascade, leaving them in document flow next to the
+     steering box with right/bottom acting as small relative shifts.
+     ID selectors outrank both, so pin them here. (Steering buttons stay
+     relative inside the fixed #steerBox so their badges anchor to them.) */
+  #btnMg, #btnReverse, #btnSecondary, #btnSpecial { position:fixed; }
+  #steerBox { left:var(--ctl-edge); bottom:var(--ctl-edge); display:none; gap:var(--ctl-gap); }
+  #steerBox .roundBtn { width:var(--btn-steer); height:var(--btn-steer); font-size:clamp(24px, 8vmin, 38px); }
+  #btnMg { right:var(--ctl-edge); bottom:var(--ctl-edge); width:var(--btn-mg); height:var(--btn-mg);
+    font-size:clamp(13px, 4.2vmin, 19px); background:rgba(150,30,20,.66); }
+  #btnReverse { right:calc(37vmin - var(--btn-rev) / 2); bottom:calc(12vmin - var(--btn-rev) / 2);
+    width:var(--btn-rev); height:var(--btn-rev); font-size:clamp(9px, 2.7vmin, 12px); }
+  #btnSecondary { right:calc(33.5vmin - var(--btn-sec) / 2); bottom:calc(31vmin - var(--btn-sec) / 2);
+    width:var(--btn-sec); height:var(--btn-sec); font-size:clamp(9px, 2.5vmin, 12px); }
+  #btnSpecial { right:calc(16vmin - var(--btn-spec) / 2); bottom:calc(42vmin - var(--btn-spec) / 2);
+    width:var(--btn-spec); height:var(--btn-spec); font-size:clamp(9px, 2.5vmin, 12px); background:rgba(90,40,160,.66); }
+  /* Portrait: a side-by-side arc cannot fit a narrow screen, so the weapon
+     buttons restack into a single column hugging the right edge (same
+     bottom-to-top order: MAIN GUN, REVERSE, SECONDARY, SPECIAL) and a
+     rotate hint is shown. Landscape is the designed layout. */
+  #rotateHint { position:fixed; z-index:11; left:50%; bottom:30px; transform:translateX(-50%);
+    display:none; pointer-events:none; font-size:12px; font-weight:800; letter-spacing:.08em;
+    background:rgba(10,16,24,.72); border:2px solid rgba(255,255,255,.6); color:#fff;
+    padding:6px 12px; border-radius:10px; text-shadow:0 1px 2px #000; white-space:nowrap; }
+  @media (orientation: portrait) {
+    #rotateHint { display:block; bottom:calc(var(--ctl-edge) + var(--btn-steer) + 8px); }
+    #btnReverse { right:calc(16vmin - var(--btn-rev) / 2);
+      bottom:calc(var(--ctl-edge) + var(--btn-mg) + var(--ctl-gap)); }
+    #btnSecondary { right:calc(16vmin - var(--btn-sec) / 2);
+      bottom:calc(var(--ctl-edge) + var(--btn-mg) + var(--ctl-gap) + var(--btn-rev) + var(--ctl-gap)); }
+    #btnSpecial { right:calc(16vmin - var(--btn-spec) / 2);
+      bottom:calc(var(--ctl-edge) + var(--btn-mg) + var(--ctl-gap) + var(--btn-rev) + var(--ctl-gap) + var(--btn-sec) + var(--ctl-gap)); }
+  }
   body.playing .ctl, body.playing #steerBox { display:flex; }
   body.playing .roundBtn.ctl { display:block; }
   /* Winner / status banner */
@@ -160,6 +204,8 @@
 <button class="roundBtn ctl" id="btnReverse">REVERSE</button>
 <button class="roundBtn ctl" id="btnSecondary">SECONDARY<span class="badge" id="secBadge">–</span></button>
 <button class="roundBtn ctl" id="btnSpecial">SPECIAL<span class="badge" id="specBadge">0</span></button>
+
+<div id="rotateHint">↻ ROTATE DEVICE</div>
 
 <div class="hud" id="hint">AI vs AI demo — tap TAKE OVER to drive &nbsp;•&nbsp; Keys: ◀ ▶ steer · SPACE gun · ↓ reverse · F secondary · G special</div>
 
