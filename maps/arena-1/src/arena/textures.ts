@@ -674,7 +674,7 @@ export function createArenaMaterials(scene: Scene): ArenaMaterials {
   const concrete = trackMat(makeMat(scene, 'mat_concrete', concreteTex, Color3.White(), new Color3(0.08, 0.08, 0.08), 10));
   const barrier = trackMat(makeMat(scene, 'mat_barrier', barrierTex, Color3.White(), new Color3(0.1, 0.1, 0.1), 12));
   const rampDeck = trackMat(makeMat(scene, 'mat_ramp_deck', rampDeckTex, Color3.White(), new Color3(0.2, 0.2, 0.2), 18));
-  const rampSide = trackMat(makeMat(scene, 'mat_ramp_side', containerSlateTex, new Color3(0.75, 0.72, 0.68), new Color3(0.2, 0.2, 0.22), 20));
+  const rampSide = trackMat(makeMat(scene, 'mat_ramp_side', containerSlateTex, new Color3(0.75, 0.72, 0.68), Color3.Black(), 1));
   const overpassDeck = trackMat(makeMat(scene, 'mat_overpass_deck', overpassDeckTex, Color3.White(), new Color3(0.14, 0.14, 0.14), 14));
   const overpassGirder = trackMat(makeMat(scene, 'mat_overpass_girder', null, Color3.FromHexString('#c96a16'), new Color3(0.28, 0.2, 0.12), 22));
   const hazardPit = trackMat(makeMat(scene, 'mat_hazard_pit', hazardPitTex, Color3.White(), new Color3(0.1, 0.1, 0.1), 10));
