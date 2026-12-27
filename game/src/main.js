@@ -18,7 +18,7 @@ import { AIDriver } from './ai.js';
 import { PlayerInput } from './input.js';
 import { Hud } from './hud.js';
 import { OcclusionFader } from './occlusion.js';
-import { surfaceYAt } from './world.js';
+import { surfaceYAt, collideVehiclePair } from './world.js';
 
 const overlay = document.getElementById('overlay');
 const overlayMsg = document.getElementById('overlayMsg');
@@ -209,19 +209,11 @@ function step(dt) {
 function ramCheck() {
   const { v1, v2 } = G;
   if (!v1.alive || !v2.alive) return;
-  const dx = v2.pos.x - v1.pos.x;
-  const dz = v2.pos.z - v1.pos.z;
-  const rr = v1.radius + v2.radius;
-  const d2 = dx * dx + dz * dz;
-  if (d2 >= rr * rr || d2 === 0) return;
-  const d = Math.sqrt(d2);
-  const nx = dx / d;
-  const nz = dz / d;
-  const push = (rr - d) / 2;
-  v1.pos.x -= nx * push;
-  v1.pos.z -= nz * push;
-  v2.pos.x += nx * push;
-  v2.pos.z += nz * push;
+  // Round 12 (E2): vehicle-vs-vehicle uses the same oriented boxes as
+  // world collision — SAT push-out along the minimum-penetration axis.
+  const contact = collideVehiclePair(v1, v2);
+  if (!contact) return;
+  const { nx, nz } = contact;
   // Closing speed along the contact normal → ram damage.
   const v1x = Math.sin(v1.heading) * v1.speed;
   const v1z = Math.cos(v1.heading) * v1.speed;
@@ -232,7 +224,7 @@ function ramCheck() {
   if (closing > 3 && now - G._lastRam > 0.4) {
     G._lastRam = now;
     const dmg = closing * 5;
-    const mid = v1.pos.clone(); mid.x += nx * v1.radius; mid.z += nz * v1.radius; mid.y += 1;
+    const mid = v1.pos.clone(); mid.x += nx * v1.halfL; mid.z += nz * v1.halfL; mid.y += 1;
     G.combat.sparks(mid);
     v1.takeDamage(dmg, v2.pos, v2);
     v2.takeDamage(dmg, v1.pos, v1);
