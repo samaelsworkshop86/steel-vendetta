@@ -439,13 +439,18 @@ const BARREL_CLUSTERS = [
     barrels: [
       { x: -101.5, z: -43.2, tone: "yellow" },
       { x: -100.6, z: -43, tone: "blue" },
-      { x: -101.1, z: -42.1, tone: "red" },
+      { x: -101.1, z: -42.1, tone: "red" }
+    ]
+  },
+  {
+    id: "barrels_w_2",
+    barrels: [
       { x: -101.4, z: -12.6, tone: "red" },
       { x: -100.6, z: -12.2, tone: "yellow" }
     ]
   },
   {
-    id: "barrels_w_2",
+    id: "barrels_w_3",
     barrels: [
       { x: -53.2, z: 23.6, tone: "red" },
       { x: -52.4, z: 24.4, tone: "blue" },
@@ -457,7 +462,12 @@ const BARREL_CLUSTERS = [
     barrels: [
       { x: 101.2, z: -29.2, tone: "red" },
       { x: 100.3, z: -28.6, tone: "yellow" },
-      { x: 101.4, z: -28.1, tone: "blue" },
+      { x: 101.4, z: -28.1, tone: "blue" }
+    ]
+  },
+  {
+    id: "barrels_e_2",
+    barrels: [
       { x: 101.2, z: 1.5, tone: "yellow" },
       { x: 100.4, z: 2.2, tone: "red" }
     ]
@@ -593,16 +603,23 @@ function buildBoxColliders() {
     );
   }
   for (const cluster of CRATE_CLUSTERS) {
-    let minX = Infinity, maxX = -Infinity, minY = 0, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const cr of cluster.crates) {
+    for (let i = 0; i < cluster.crates.length; i++) {
+      const cr = cluster.crates[i];
       const h = cr.size * 0.5;
-      minX = Math.min(minX, cr.x - h);
-      maxX = Math.max(maxX, cr.x + h);
-      maxY = Math.max(maxY, cr.yBase + cr.size);
-      minZ = Math.min(minZ, cr.z - h);
-      maxZ = Math.max(maxZ, cr.z + h);
+      const aabbHalf = h * (Math.abs(Math.cos(cr.rotY)) + Math.abs(Math.sin(cr.rotY)));
+      boxes.push({
+        type: "box",
+        id: `${cluster.id}_${i}`,
+        label: cr.metal ? "Steel Crate" : "Wood Crate",
+        category: "crate",
+        center: { x: cr.x, y: cr.yBase + h, z: cr.z },
+        size: { x: cr.size, y: cr.size, z: cr.size },
+        rotationY: cr.rotY,
+        min: { x: cr.x - aabbHalf, y: cr.yBase, z: cr.z - aabbHalf },
+        max: { x: cr.x + aabbHalf, y: cr.yBase + cr.size, z: cr.z + aabbHalf },
+        drivableSurface: false
+      });
     }
-    boxes.push(makeBoxCollider(cluster.id, "Crate Stack", "crate", minX, maxX, minY, maxY, minZ, maxZ));
   }
   const br = 0.36;
   const bh = 1.08;
