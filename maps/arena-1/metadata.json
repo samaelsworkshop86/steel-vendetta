@@ -1,0 +1,6 @@
+{
+  "name": "STEEL VENDETTA — Arena 1 (Map Only)",
+  "description": "Self-contained Babylon.js industrial battle yard arena map module with drivable ramps, elevated overpass, jump gap, colliders, and spawn/pickup markers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
