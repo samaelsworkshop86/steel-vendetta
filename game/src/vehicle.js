@@ -1,11 +1,19 @@
 // Vehicle controller: wraps a Studio vehicle rig (used as-is) with arcade
 // driving on the arena surfaces, weapon state, and the locked economy rules.
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
-import { surfaceYAt, collideVehicle, wrapAngle, clamp } from './world.js';
+import { surfaceYAt, collideVehicle, clamp } from './world.js';
 
 export const MAX_HP = 1000;
 const MAX_SPEED = 33;
 const REVERSE_SPEED = 11;
+// Round 14: fixed FORWARD landing range for lobbed weapons (napalm
+// secondary, shell special, muscle-car napalm barrage). Under forward-
+// fire targeting a lob can no longer be aimed at the enemy — it lands
+// this many units ahead of the shooter's nose. 24 sits inside the
+// ranges these weapons were actually fired at under the old tracking
+// aim (the AI's napalm gate was < 27 units), so the lob feel is
+// preserved; flagged in FIX_NOTES.md for the owner to tune by feel.
+const LOB_FORWARD_RANGE = 24;
 
 export class Vehicle {
   /**
@@ -51,6 +59,7 @@ export class Vehicle {
     }
     this.enemy = null;
     this.onDeath = null;
+    this.removed = false;
     this.input = { steer: 0, reverse: false, mg: false, secondary: false, special: false };
     this._prevSecondary = false;
     this._prevSpecial = false;
@@ -61,6 +70,10 @@ export class Vehicle {
   reset(spawn) {
     this.hp = MAX_HP;
     this.alive = true;
+    // Round 13: a vehicle removed by death (destroy()) comes back for
+    // the next match — re-enable the whole rig.
+    this.removed = false;
+    if (this.rig && this.rig.root) this.rig.root.setEnabled(true);
     this.heading = spawn.headingRad;
     this.speed = 0;
     this.vy = 0;
@@ -109,24 +122,50 @@ export class Vehicle {
       this.alive = false;
       const c = this.pos.clone(); c.y += 1.2;
       this.combat.explode(c, 7, 50, attacker || null);
+      // Round 13: the death moment gets the BIG explosion, and the
+      // body is removed from the arena in the same instant.
+      this.combat.deathExplosion(c);
+      this.destroy();
       if (this.onDeath) this.onDeath(this);
     }
+  }
+
+  /**
+   * Round 13: on death the vehicle is GONE — the whole rig leaves the
+   * arena at the moment of the explosion (Aaron: "dead and gone", not
+   * an intact wreck left sitting there). setEnabled(false) drops the
+   * entire hierarchy from rendering and shadow maps; reset() above
+   * re-enables it for the next match. Nothing keeps interacting with
+   * the removed car: collision (main.js ramCheck), combat hit tests,
+   * burn zones, pickups and AI targeting all key off `alive`, which is
+   * already false before this runs.
+   */
+  destroy() {
+    if (this.removed) return;
+    this.removed = true;
+    this.speed = 0;
+    this.pending.length = 0;
+    if (this.rig && this.rig.root) this.rig.root.setEnabled(false);
   }
 
   _nodePos(node) {
     return node ? node.getAbsolutePosition() : this.pos.clone().add(new Vector3(0, 1.6, 0));
   }
 
-  _aimPoint() {
-    if (this.enemy && this.enemy.alive) {
-      const p = this.enemy.pos.clone();
-      p.y += 1.1;
-      // Small lead on the target.
-      p.x += Math.sin(this.enemy.heading) * this.enemy.speed * 0.12;
-      p.z += Math.cos(this.enemy.heading) * this.enemy.speed * 0.12;
-      return p;
-    }
-    return this.pos.clone().add(new Vector3(Math.sin(this.heading) * 40, 1, Math.cos(this.heading) * 40));
+  /**
+   * Round 14: FORWARD-FIRE targeting (Aaron, locked Dec 27, 2026).
+   * Every weapon fires STRAIGHT FORWARD, where the nose points — no
+   * auto-tracking turret, no aim-lead, no aiming at the enemy's
+   * position. The aim point is always a point ahead of the vehicle
+   * along its own heading, so the opponent has to be in front to be
+   * hit; positioning is the skill. (The only guided weapon in the
+   * design is the homing missile — a future bundle item that does
+   * not exist in the engine yet, so nothing in this round homes.)
+   * `dist` only sets where a LOBBED weapon lands; direct-fire
+   * weapons (main gun, missile) use the point purely as a direction.
+   */
+  _aimPoint(dist = 40) {
+    return this.pos.clone().add(new Vector3(Math.sin(this.heading) * dist, 1, Math.cos(this.heading) * dist));
   }
 
   _fireWeapons(dt, now) {
@@ -161,7 +200,8 @@ export class Vehicle {
         fired = this.combat.fire('missile', this, from, dir, { speed: 56, damage: 170, blast: 6.5 });
       } else if (type === 'napalm') {
         const from = this._nodePos(this.napalmNode);
-        fired = this.combat.lobTo('napalm', this, from, this._aimPoint(), 0, 0);
+        // Round 14: lob lands at the fixed forward range, not on the enemy.
+        fired = this.combat.lobTo('napalm', this, from, this._aimPoint(LOB_FORWARD_RANGE), 0, 0);
       }
       if (fired) {
         this.secondary.shots--;
@@ -174,10 +214,12 @@ export class Vehicle {
       let fired = false;
       if (this.kind === 'pickup') {
         const from = this._nodePos(this.specialNode);
-        fired = this.combat.lobTo('shell', this, from, this._aimPoint(), 260, 9.5);
+        // Round 14: lob lands at the fixed forward range, not on the enemy.
+        fired = this.combat.lobTo('shell', this, from, this._aimPoint(LOB_FORWARD_RANGE), 260, 9.5);
       } else {
         // Muscle car special: arcing napalm barrage (3 canisters).
-        const base = this._aimPoint();
+        // Round 14: barrage is centred on the fixed forward-range point.
+        const base = this._aimPoint(LOB_FORWARD_RANGE);
         for (let i = 0; i < 3; i++) {
           this.pending.push({
             t: i * 0.18,
@@ -306,15 +348,13 @@ export class Vehicle {
       this.rig.frontRightSteer.rotation.y = this.steerVis * 0.45;
       for (const w of this.rig.wheels) w.spinNode.rotation.x = this.spinDist / w.radius;
     }
-    // Turret / cannon tracks the enemy when in range, else faces forward.
-    let desired = this.heading;
-    if (this.enemy && this.enemy.alive) {
-      const dx = this.enemy.pos.x - this.pos.x;
-      const dz = this.enemy.pos.z - this.pos.z;
-      if (dx * dx + dz * dz < 85 * 85) desired = Math.atan2(dx, dz);
-    }
-    this.aimYaw += wrapAngle(desired - this.aimYaw) * Math.min(1, dt * 5);
-    if (this.turret) this.turret.rotation.y = wrapAngle(this.aimYaw - this.heading);
+    // Round 14: the turret / cannon NO LONGER tracks the enemy (the old
+    // 85-unit auto-track is removed entirely). It stays locked facing
+    // the vehicle's forward direction at all times — pivot rotation
+    // relative to the body is 0, so what you see is where shots go:
+    // straight ahead. aimYaw is kept equal to heading for state sanity.
+    this.aimYaw = this.heading;
+    if (this.turret) this.turret.rotation.y = 0;
     // Weapons
     this._fireWeapons(dt, now);
   }
