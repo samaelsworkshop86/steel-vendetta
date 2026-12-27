@@ -36,6 +36,7 @@ export class Combat {
     this.zones = [];
     this.bursts = [];
     this.flashes = [];
+    this.deathFx = [];
     this.quality = 0; // 0 high, 1 med, 2 low
     this._buildPools();
   }
@@ -104,6 +105,60 @@ export class Combat {
       ps.direction2 = new Vector3(0.4, 3.6, 0.4);
       ps.blendMode = ParticleSystem.BLENDMODE_STANDARD;
       this.zones.push({ mesh: disc, ps, active: false, t: 0, owner: null, pos: new Vector3() });
+    }
+    // Round 13: DEATH explosion pool. A killed vehicle must explode big
+    // and be GONE (vehicle.js destroy()). Two slots, each with three
+    // PRE-CREATED particle systems — fireball, debris/sparks, smoke —
+    // replayed via stop+reset+start with manualEmitCount, so a death
+    // never allocates a new system. Capacities are hard caps (locked
+    // guardrail: pooled, capped particles, no unbounded creation).
+    // Two slots because the kill blast (explode 7/50) can chain-kill
+    // the attacker at point blank — both vehicles can die ~together.
+    for (let i = 0; i < 2; i++) {
+      const mk = (name, capacity) => {
+        const ps = new ParticleSystem(name, capacity, s);
+        ps.particleTexture = this.sprite;
+        ps.emitter = new Vector3(0, -100, 0); // parked inert until played
+        ps.blendMode = ParticleSystem.BLENDMODE_STANDARD;
+        return ps;
+      };
+      const fire = mk('death-fire', 240);
+      fire.minEmitBox = new Vector3(-0.8, -0.4, -0.8);
+      fire.maxEmitBox = new Vector3(0.8, 0.8, 0.8);
+      fire.color1 = new Color4(1, 0.88, 0.5, 1);
+      fire.color2 = new Color4(1, 0.5, 0.1, 1);
+      fire.colorDead = new Color4(0.45, 0.06, 0, 0);
+      fire.minSize = 1.5; fire.maxSize = 3.6;
+      fire.minLifeTime = 0.35; fire.maxLifeTime = 0.9;
+      fire.direction1 = new Vector3(-1, -0.15, -1);
+      fire.direction2 = new Vector3(1, 1, 1);
+      fire.minEmitPower = 3; fire.maxEmitPower = 10;
+      fire.gravity = new Vector3(0, -2.5, 0);
+      const debris = mk('death-debris', 200);
+      debris.minEmitBox = new Vector3(-0.5, 0, -0.5);
+      debris.maxEmitBox = new Vector3(0.5, 0.8, 0.5);
+      debris.color1 = new Color4(1, 0.92, 0.55, 1);
+      debris.color2 = new Color4(1, 0.62, 0.16, 1);
+      debris.colorDead = new Color4(0.3, 0.1, 0, 0);
+      debris.minSize = 0.12; debris.maxSize = 0.38;
+      debris.minLifeTime = 0.5; debris.maxLifeTime = 1.5;
+      debris.direction1 = new Vector3(-1, 0.15, -1);
+      debris.direction2 = new Vector3(1, 1.5, 1);
+      debris.minEmitPower = 8; debris.maxEmitPower = 23;
+      debris.gravity = new Vector3(0, -24, 0);
+      const smoke = mk('death-smoke', 130);
+      smoke.minEmitBox = new Vector3(-1.1, 0, -1.1);
+      smoke.maxEmitBox = new Vector3(1.1, 1, 1.1);
+      smoke.color1 = new Color4(0.17, 0.17, 0.17, 0.55);
+      smoke.color2 = new Color4(0.1, 0.1, 0.1, 0.45);
+      smoke.colorDead = new Color4(0.07, 0.07, 0.07, 0);
+      smoke.minSize = 1.9; smoke.maxSize = 4.4;
+      smoke.minLifeTime = 1.4; smoke.maxLifeTime = 2.8;
+      smoke.direction1 = new Vector3(-0.35, 1, -0.35);
+      smoke.direction2 = new Vector3(0.35, 1.9, 0.35);
+      smoke.minEmitPower = 1.5; smoke.maxEmitPower = 4;
+      smoke.gravity = new Vector3(0, 1.6, 0);
+      this.deathFx.push({ fire, debris, smoke, t: 0 });
     }
   }
 
@@ -192,6 +247,31 @@ export class Combat {
         v.takeDamage(dmg, pos, owner);
       }
     }
+  }
+
+  /**
+   * Round 13: the DEATH explosion — the big one, fired at the moment a
+   * vehicle dies (vehicle.js takeDamage). Purely visual; the kill's
+   * area damage stays in explode() (radius 7, damage 50, unchanged).
+   * Replays a pooled slot: fireball + debris burst + rising smoke,
+   * plus an extra-large flash from the pooled flash set.
+   */
+  deathExplosion(pos) {
+    let slot = this.deathFx.find((x) => x.t <= 0);
+    if (!slot) slot = this.deathFx.reduce((a, b) => (a.t <= b.t ? a : b));
+    const q = [1, 0.6, 0.35][this.quality];
+    const play = (ps, count) => {
+      ps.stop();
+      ps.reset();
+      ps.emitter = pos.clone();
+      ps.manualEmitCount = Math.max(8, Math.round(count * q));
+      ps.start();
+    };
+    play(slot.fire, 210);
+    play(slot.debris, 170);
+    play(slot.smoke, 110);
+    slot.t = 3.4;
+    this._flash(pos, 14);
   }
 
   spawnBurnZone(pos, owner) {
@@ -285,6 +365,14 @@ export class Combat {
         this.bursts.splice(i, 1);
       }
     }
+    // Round 13 death-explosion slots: once the timer runs out, the
+    // longest-lived particles (smoke, ~2.8 s) have died; stop the
+    // systems so the slot is fully inert until its next replay.
+    for (const s of this.deathFx) {
+      if (s.t <= 0) continue;
+      s.t -= dt;
+      if (s.t <= 0) { s.fire.stop(); s.debris.stop(); s.smoke.stop(); }
+    }
     // Flashes
     for (const f of this.flashes) {
       if (f.t <= 0) continue;
@@ -302,6 +390,12 @@ export class Combat {
   clear() {
     for (const p of this.projectiles) { p.active = false; if (p.mesh) p.mesh.isVisible = false; }
     for (const z of this.zones) { z.active = false; z.mesh.isVisible = false; z.ps.stop(); }
+    for (const s of this.deathFx) {
+      s.t = 0;
+      s.fire.stop(); s.fire.reset();
+      s.debris.stop(); s.debris.reset();
+      s.smoke.stop(); s.smoke.reset();
+    }
   }
 
   setQuality(q) { this.quality = q; }
