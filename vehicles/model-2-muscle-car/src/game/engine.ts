@@ -109,12 +109,24 @@ export class VendettaEngine {
 
   // Weapons state
   private static readonly NAPALM_COOLDOWN_SEC = 1.65;
+  private static readonly GATLING_ROUNDS_PER_BURST = 30;
+  private static readonly GATLING_SPINUP_SEC = 0.28;
+  private static readonly GATLING_FIRE_INTERVAL = 0.042;
+  private static readonly GATLING_MAX_SPIN = 34;
+  private static readonly GATLING_SPINDOWN_RATE = 18;
+  private static readonly GATLING_COOLDOWN_SEC = 1.8;
+
   private mgCooldown = 0;
   private missileCooldown = 0;
   private napalmCooldown = 0;
   private specialtyCooldown = 0;
+  private gatlingPhase: 'idle' | 'spinup' | 'firing' | 'spindown' = 'idle';
+  private gatlingSpinupTimer = 0;
+  private gatlingFireTimer = 0;
+  private gatlingRoundsRemaining = 0;
   private carBurnTick = 0;
   private activeWeapon: WeaponId | null = null;
+  private mgSideToggle = false;
   private targetsDestroyed = 0;
 
   // Auto-loop state
@@ -385,6 +397,14 @@ export class VendettaEngine {
     this.steerAngle = 0;
     this.bodyPitch = 0;
     this.bodyRoll = 0;
+    this.gatlingPhase = 'idle';
+    this.gatlingSpinupTimer = 0;
+    this.gatlingFireTimer = 0;
+    this.gatlingRoundsRemaining = 0;
+    this.cannonBarrelSpin = 0;
+    this.cannonRecoil = 0;
+    this.specialtyCooldown = 0;
+    this.vehicle.cannonRecoilNode.position.z = 0;
     this.yard.resetTargets();
     this.vehicle.root.position.copyFrom(this.carPos);
     this.vehicle.root.rotation.y = this.carHeading;
@@ -499,18 +519,20 @@ export class VendettaEngine {
 
   private tryFireMg() {
     if (this.mgCooldown > 0) return;
-    this.mgCooldown = 0.085;
+    this.mgCooldown = 0.08;
     this.activeWeapon = 'mg';
-    this.cannonBarrelSpin = 28;
-    this.cannonRecoil = Math.max(this.cannonRecoil, 0.14);
 
-    const muzzle = this.vehicle.mgMuzzleNode.getAbsolutePosition().clone();
+    // Alternate left & right front-side fender guns (roof Gatling cannon is reserved strictly for SPECIALTY)
+    const muzzleNode = this.mgSideToggle ? this.vehicle.mgMuzzleR : this.vehicle.mgMuzzleL;
+    this.mgSideToggle = !this.mgSideToggle;
+
+    const muzzle = muzzleNode.getAbsolutePosition().clone();
     const fwd = this.getForwardVector();
-    const spreadX = (Math.random() - 0.5) * 0.038;
-    const spreadY = (Math.random() - 0.5) * 0.02 - 0.03;
-    const dir = new Vector3(fwd.x + spreadX, spreadY, fwd.z + (Math.random() - 0.5) * 0.038).normalize();
+    const spreadX = (Math.random() - 0.5) * 0.032;
+    const spreadY = (Math.random() - 0.5) * 0.015 - 0.008;
+    const dir = new Vector3(fwd.x + spreadX, spreadY, fwd.z + (Math.random() - 0.5) * 0.032).normalize();
 
-    this.fx.triggerMuzzleFlash(muzzle, 0.55, 0.055);
+    this.fx.triggerMuzzleFlash(muzzle, 0.48, 0.05);
     this.fx.spawnTracer(muzzle, dir, 88);
 
     // Instant ray-cylinder hit test against targets so sparks feel crisp & responsive
@@ -579,23 +601,93 @@ export class VendettaEngine {
   }
 
   private tryFireSpecialty() {
+    // One trigger = one 30-round Gatling Barrage burst; ignore retriggers while active or cooling down
+    if (this.gatlingPhase === 'spinup' || this.gatlingPhase === 'firing') return;
     if (this.specialtyCooldown > 0) return;
-    this.specialtyCooldown = 1.35;
+    this.gatlingPhase = 'spinup';
+    this.gatlingSpinupTimer = VendettaEngine.GATLING_SPINUP_SEC;
+    this.gatlingFireTimer = 0;
+    this.gatlingRoundsRemaining = VendettaEngine.GATLING_ROUNDS_PER_BURST;
     this.activeWeapon = 'specialty';
+  }
 
+  private fireSingleGatlingBolt() {
     const muzzle = this.vehicle.cannonMuzzleNode.getAbsolutePosition().clone();
     const fwd = this.getForwardVector();
-    const dir = new Vector3(fwd.x, -0.025, fwd.z).normalize();
+    const spreadX = (Math.random() - 0.5) * 0.026;
+    const spreadY = (Math.random() - 0.5) * 0.016;
+    // Flat, fast, straight fire — no explosive shell, no lobbed arc
+    const dir = new Vector3(fwd.x + spreadX, spreadY, fwd.z + (Math.random() - 0.5) * 0.026).normalize();
 
-    // Big heavy recoil + dramatic muzzle blast flash + smoke puff!
-    this.cannonRecoil = 0.62;
-    this.cannonBarrelSpin = 18;
-    this.bodyPitch = Math.max(-0.08, this.bodyPitch - 0.048);
-    this.cameraShake = Math.max(this.cameraShake, 0.42);
-    this.fx.triggerMuzzleFlash(muzzle, 1.65, 0.13);
-    this.fx.spawnFire(muzzle, fwd.scale(8), 0.9, 2.5, 0.34, 1.5);
-    this.fx.spawnSmoke(muzzle.add(fwd.scale(0.5)), new Vector3(fwd.x * 3, 2.6, fwd.z * 3), 0.85, 2.8, 0.9);
-    this.fx.spawnShell(muzzle, dir, 52);
+    this.cannonRecoil = 0.28 + Math.random() * 0.08;
+    this.cameraShake = Math.max(this.cameraShake, 0.085);
+    this.fx.triggerGatlingMuzzleFlash(muzzle, 0.72 + Math.random() * 0.26, 0.042);
+    this.fx.spawnGatlingBolt(muzzle, dir, 78);
+
+    // Straight kinetic ray-cylinder hit test (heavier bolt damage, sparks & knockback — no explosive splash)
+    let bestDist = 56;
+    let bestTarget = -1;
+    let hitPos = muzzle.add(dir.scale(bestDist));
+    for (let i = 0; i < this.yard.targets.length; i++) {
+      const t = this.yard.targets[i];
+      if (!t.alive) continue;
+      const toX = t.pos.x - muzzle.x;
+      const toZ = t.pos.z - muzzle.z;
+      const proj = toX * dir.x + toZ * dir.z;
+      if (proj < 0 || proj > bestDist) continue;
+      const perpX = muzzle.x + dir.x * proj - t.pos.x;
+      const perpZ = muzzle.z + dir.z * proj - t.pos.z;
+      const hitR = t.radius + 0.62;
+      if (perpX * perpX + perpZ * perpZ <= hitR * hitR) {
+        bestDist = proj;
+        bestTarget = i;
+        hitPos = new Vector3(muzzle.x + dir.x * proj, t.height * 0.65, muzzle.z + dir.z * proj);
+      }
+    }
+
+    if (bestTarget >= 0) {
+      this.fx.spawnSparks(hitPos, 6, 13);
+      this.damageTarget(bestTarget, 18, dir, 12);
+    }
+  }
+
+  private updateGatlingBarrage(dt: number) {
+    if (this.gatlingPhase === 'spinup') {
+      this.activeWeapon = 'specialty';
+      this.gatlingSpinupTimer -= dt;
+      const p = 1 - Math.max(0, this.gatlingSpinupTimer / VendettaEngine.GATLING_SPINUP_SEC);
+      this.cannonBarrelSpin = VendettaEngine.GATLING_MAX_SPIN * (0.25 + 0.75 * p);
+      if (this.gatlingSpinupTimer <= 0) {
+        this.gatlingPhase = 'firing';
+        this.gatlingFireTimer = 0;
+      }
+    } else if (this.gatlingPhase === 'firing') {
+      this.activeWeapon = 'specialty';
+      this.cannonBarrelSpin = VendettaEngine.GATLING_MAX_SPIN;
+      this.gatlingFireTimer -= dt;
+      while (this.gatlingFireTimer <= 0 && this.gatlingRoundsRemaining > 0) {
+        this.fireSingleGatlingBolt();
+        this.gatlingRoundsRemaining -= 1;
+        this.gatlingFireTimer += VendettaEngine.GATLING_FIRE_INTERVAL;
+      }
+      if (this.gatlingRoundsRemaining <= 0) {
+        this.gatlingPhase = 'spindown';
+        this.specialtyCooldown = VendettaEngine.GATLING_COOLDOWN_SEC;
+      }
+    } else if (this.gatlingPhase === 'spindown') {
+      this.cannonBarrelSpin = Math.max(0, this.cannonBarrelSpin - VendettaEngine.GATLING_SPINDOWN_RATE * dt);
+      if (this.cannonBarrelSpin <= 0.1) {
+        this.cannonBarrelSpin = 0;
+        this.gatlingPhase = 'idle';
+      }
+    }
+
+    // Apply barrel cluster rotation around its Z axis and existing recoil return
+    this.cannonRecoil = Math.max(0, this.cannonRecoil - dt * 3.8);
+    this.vehicle.cannonRecoilNode.position.z = -this.cannonRecoil;
+    if (this.cannonBarrelSpin > 0.01) {
+      this.vehicle.cannonBarrels.rotation.z += this.cannonBarrelSpin * dt;
+    }
   }
 
   private updateProjectiles(dt: number) {
@@ -912,9 +1004,9 @@ export class VendettaEngine {
       const curW = fireCycle[this.autoWeaponIdx % fireCycle.length];
       if (this.autoWeaponTimer <= 0) {
         this.autoWeaponIdx += 1;
-        this.autoWeaponTimer = 2.0;
+        this.autoWeaponTimer = fireCycle[this.autoWeaponIdx % fireCycle.length] === 'specialty' ? 4.4 : 2.0;
       }
-      const firingNow = this.autoWeaponTimer > 1.15;
+      const firingNow = curW === 'specialty' ? this.autoWeaponTimer > 3.9 : this.autoWeaponTimer > 1.15;
       return {
         left: wantLeft,
         right: wantRight,
@@ -1019,14 +1111,6 @@ export class VendettaEngine {
         this.vehicle.antennaNode.rotation.x += (antTargetX - this.vehicle.antennaNode.rotation.x) * Math.min(1, dt * 6);
         this.vehicle.antennaNode.rotation.z += (-this.bodyRoll * 2.2 - this.vehicle.antennaNode.rotation.z) * Math.min(1, dt * 8);
 
-        // Roof cannon recoil & rotary barrel spin
-        this.cannonRecoil = Math.max(0, this.cannonRecoil - dt * 2.6);
-        this.vehicle.cannonRecoilNode.position.z = -this.cannonRecoil;
-        if (this.cannonBarrelSpin > 0.1) {
-          this.vehicle.cannonBarrels.rotation.z += this.cannonBarrelSpin * dt;
-          this.cannonBarrelSpin *= Math.max(0, 1 - dt * 5);
-        }
-
         // Chase camera smooth tracking
         const isPortrait = (this.canvas.clientWidth || 1) < (this.canvas.clientHeight || 1);
         const backDist = (isPortrait ? 10.6 : 9.3) + Math.min(1.6, Math.abs(this.carSpeed) * 0.05);
@@ -1057,6 +1141,9 @@ export class VendettaEngine {
         this.vehicle.antennaNode.rotation.x *= Math.max(0, 1 - dt * 5);
         this.vehicle.antennaNode.rotation.z *= Math.max(0, 1 - dt * 5);
       }
+
+      // Keep Gatling Barrage burst & barrel spin animating smoothly in both DRIVE and SHOWCASE
+      this.updateGatlingBarrage(dt);
 
       // Projectiles, burning napalm patches, DoT fire & destructible target updates
       this.updateProjectiles(dt);
@@ -1092,10 +1179,13 @@ export class VendettaEngine {
       targetsAlive: alive,
       targetsTotal: this.yard.targets.length,
       cooldowns: {
-        mg: Math.min(1, this.mgCooldown / 0.085),
+        mg: Math.min(1, this.mgCooldown / 0.08),
         missile: Math.min(1, this.missileCooldown / 1.05),
         napalm: Math.min(1, this.napalmCooldown / VendettaEngine.NAPALM_COOLDOWN_SEC),
-        specialty: Math.min(1, this.specialtyCooldown / 1.35),
+        specialty:
+          this.gatlingPhase === 'spinup' || this.gatlingPhase === 'firing'
+            ? this.gatlingRoundsRemaining / VendettaEngine.GATLING_ROUNDS_PER_BURST
+            : Math.min(1, this.specialtyCooldown / VendettaEngine.GATLING_COOLDOWN_SEC),
       },
       activeWeapon: this.activeWeapon,
       errorMessage: this.errorMessage,
