@@ -485,6 +485,83 @@ export function buildModel2Vehicle(scene: Scene): VehicleRig {
     darkSteelParts.push(vFork);
   }
 
+  // Twin front-side fender machine guns (strictly within front bumper width |x| <= 1.09, matching Image 2!)
+  for (const side of [-1, 1]) {
+    // Weathered black-steel armored receiver housing bolted along the front fender corner beside the bumper/headlights
+    const mgHousing = CreateBox('mgHousing', { width: 0.17, height: 0.2, depth: 0.44 }, scene);
+    mgHousing.position.set(side * 1.005, 0.69, 2.4);
+    armorBlackParts.push(mgHousing);
+
+    // Top armored rail / dust cover plate
+    const mgCover = CreateBox('mgCover', { width: 0.15, height: 0.045, depth: 0.38 }, scene);
+    mgCover.position.set(side * 1.005, 0.805, 2.38);
+    darkSteelParts.push(mgCover);
+
+    // Inner mounting flange strapping the gun solidly onto the fender side
+    const mgBracket = CreateBox('mgBracket', { width: 0.06, height: 0.16, depth: 0.28 }, scene);
+    mgBracket.position.set(side * 0.92, 0.69, 2.34);
+    darkSteelParts.push(mgBracket);
+
+    // Small weathered orange accent stripe/plate on outer receiver housing
+    const mgHousingTrim = CreateBox('mgHousingTrim', { width: 0.016, height: 0.075, depth: 0.24 }, scene);
+    mgHousingTrim.position.set(side * 1.082, 0.69, 2.41);
+    orangeParts.push(mgHousingTrim);
+
+    // Small armored ammo box mounted right behind the receiver housing (clear of front tire steering arc)
+    const mgAmmoBox = CreateBox('mgAmmoBox', { width: 0.15, height: 0.19, depth: 0.2 }, scene);
+    mgAmmoBox.position.set(side * 1.01, 0.72, 2.09);
+    darkSteelParts.push(mgAmmoBox);
+
+    // Orange battle-worn accent plate on the outer face of the ammo box
+    const mgAmmoTrim = CreateBox('mgAmmoTrim', { width: 0.016, height: 0.12, depth: 0.11 }, scene);
+    mgAmmoTrim.position.set(side * 1.082, 0.72, 2.09);
+    orangeParts.push(mgAmmoTrim);
+
+    // Short ammo feed chute connecting ammo box to receiver
+    const mgFeed = CreateBox('mgFeed', { width: 0.09, height: 0.09, depth: 0.1 }, scene);
+    mgFeed.position.set(side * 0.995, 0.71, 2.21);
+    armorBlackParts.push(mgFeed);
+
+    // Short thick perforated cooling-jacket barrel pointing straight forward (+Z)
+    const mgJacket = CreateCylinder(
+      'mgJacket',
+      { height: 0.4, diameter: 0.112, tessellation: 10 },
+      scene,
+    );
+    mgJacket.rotation.x = Math.PI / 2;
+    mgJacket.position.set(side * 1.01, 0.69, 2.81);
+    darkSteelParts.push(mgJacket);
+
+    // Raised collar/vent bands along the barrel jacket to read cleanly as a perforated barrel shroud
+    for (const bz of [2.66, 2.76, 2.86, 2.96]) {
+      const collar = CreateCylinder(
+        'mgCollar',
+        { height: 0.028, diameter: 0.132, tessellation: 10 },
+        scene,
+      );
+      collar.rotation.x = Math.PI / 2;
+      collar.position.set(side * 1.01, 0.69, bz);
+      armorBlackParts.push(collar);
+    }
+
+    // Perforated vent side bands (dark recessed slot appearance on outer shroud)
+    for (const bz of [2.71, 2.81, 2.91]) {
+      const slot = CreateBox('mgVent', { width: 0.118, height: 0.024, depth: 0.042 }, scene);
+      slot.position.set(side * 1.01, 0.69, bz);
+      armorBlackParts.push(slot);
+    }
+
+    // Inner muzzle barrel tip extending straight out to z = 3.06 (well inside ram spikes at z = 3.27)
+    const mgTip = CreateCylinder(
+      'mgTip',
+      { height: 0.1, diameter: 0.068, tessellation: 8 },
+      scene,
+    );
+    mgTip.rotation.x = Math.PI / 2;
+    mgTip.position.set(side * 1.01, 0.69, 3.02);
+    chromeParts.push(mgTip);
+  }
+
   // =========================================================================
   // 6. REINFORCED ROOF FRAME, LIGHT BAR, CABLES, SIDE EXHAUSTS & REAR TURRET POD
   // =========================================================================
@@ -641,9 +718,13 @@ export function buildModel2Vehicle(scene: Scene): VehicleRig {
   cannonMuzzleNode.parent = cannonRecoilNode;
   cannonMuzzleNode.position.set(0, 0.12, 1.98);
 
-  const mgMuzzleNode = track(new TransformNode('mgMuzzle', scene));
-  mgMuzzleNode.parent = chassisNode;
-  mgMuzzleNode.position.set(0, 2.08, 1.7);
+  const mgMuzzleL = track(new TransformNode('mgMuzzleL', scene));
+  mgMuzzleL.parent = chassisNode;
+  mgMuzzleL.position.set(-1.01, 0.69, 3.07);
+
+  const mgMuzzleR = track(new TransformNode('mgMuzzleR', scene));
+  mgMuzzleR.parent = chassisNode;
+  mgMuzzleR.position.set(1.01, 0.69, 3.07);
 
   const missileLaunchNode = track(new TransformNode('missileLaunch', scene));
   missileLaunchNode.parent = chassisNode;
@@ -766,7 +847,8 @@ export function buildModel2Vehicle(scene: Scene): VehicleRig {
     cannonRecoilNode,
     cannonBarrels,
     cannonMuzzleNode,
-    mgMuzzleNode,
+    mgMuzzleL,
+    mgMuzzleR,
     missileLaunchNode,
     napalmNozzleNode,
     antennaNode,
