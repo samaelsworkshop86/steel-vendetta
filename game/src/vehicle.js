@@ -7,13 +7,30 @@ export const MAX_HP = 1000;
 const MAX_SPEED = 33;
 const REVERSE_SPEED = 11;
 // Round 14: fixed FORWARD landing range for lobbed weapons (napalm
-// secondary, shell special, muscle-car napalm barrage). Under forward-
-// fire targeting a lob can no longer be aimed at the enemy — it lands
-// this many units ahead of the shooter's nose. 24 sits inside the
-// ranges these weapons were actually fired at under the old tracking
-// aim (the AI's napalm gate was < 27 units), so the lob feel is
-// preserved; flagged in FIX_NOTES.md for the owner to tune by feel.
+// secondary, shell special). Under forward-fire targeting a lob can no
+// longer be aimed at the enemy — it lands this many units ahead of the
+// shooter's nose. 24 sits inside the ranges these weapons were actually
+// fired at under the old tracking aim (the AI's napalm gate was < 27
+// units), so the lob feel is preserved; flagged in FIX_NOTES.md for
+// the owner to tune by feel.
 const LOB_FORWARD_RANGE = 24;
+
+// SWAP (Model 2 v2, Dec 27, 2026): GATLING BARRAGE — the muscle car's
+// special, replacing the placeholder napalm-canister barrage. Spec is
+// Aaron's, mirrored from the Studio Model 2 app (GATLING_* constants
+// there): one activation = one burst of exactly 30 heavier bolts,
+// fired straight forward from the roof cannon's cannonMuzzle anchor
+// while the cannonBarrels cluster spins (spin-up / sustained /
+// spin-down). Bolts use the 'gatling' projectile kind in combat.js:
+// bigger than a standard MG round, reddish-orange hot tracer.
+const GATLING_ROUNDS_PER_BURST = 30;
+const GATLING_FIRE_INTERVAL = 0.042; // s between bolts (~24/s)
+const GATLING_SPINUP_SEC = 0.28;
+const GATLING_MAX_SPIN = 34; // rad/s at full spin
+const GATLING_SPINDOWN_RATE = 18; // rad/s^2 after the last bolt
+// TUNABLE (flagged for Aaron): damage per Gatling bolt = 2x the
+// standard MG bullet (MG damage is 6, set at the main-gun fire call).
+const GATLING_BOLT_DAMAGE = 12;
 
 export class Vehicle {
   /**
@@ -52,7 +69,17 @@ export class Vehicle {
       this.height = 1.9;
       this.tilt = rig.chassisNode;
       this.turret = rig.cannonPivot;
-      this.mgNode = rig.mgMuzzleNode;
+      // SWAP (Model 2 v2): the main gun now fires from the TWIN front
+      // fender machine guns — mgMuzzleL / mgMuzzleR anchors on the rig
+      // (the old single centre mgMuzzleNode is gone from the v2 rig).
+      // mgNode keeps the old anchor as a fallback for any rig that
+      // still exports it; when L/R exist they take over (see the
+      // main-gun fire block in _fireWeapons).
+      this.mgNodeL = rig.mgMuzzleL || null;
+      this.mgNodeR = rig.mgMuzzleR || null;
+      this.mgNode = this.mgNodeL || rig.mgMuzzleNode;
+      // Gatling special: the spinnable barrel cluster of the roof cannon.
+      this.cannonBarrels = rig.cannonBarrels || null;
       this.missileNode = rig.missileLaunchNode;
       this.napalmNode = rig.napalmNozzleNode;
       this.specialNode = rig.cannonMuzzleNode;
@@ -63,7 +90,11 @@ export class Vehicle {
     this.input = { steer: 0, reverse: false, mg: false, secondary: false, special: false };
     this._prevSecondary = false;
     this._prevSpecial = false;
-    this.pending = []; // scheduled shots (muscle-car special barrage)
+    this.pending = []; // scheduled shots (legacy queue; no current user)
+    // SWAP (Model 2 v2): Gatling burst state (muscle car only).
+    this.mgSide = false; // fender-gun alternation toggle (false = L next)
+    this.gatling = null; // { phase, t, shots, cd } while a burst runs
+    this.gatlingSpin = 0; // current barrel spin speed, rad/s
     this.reset({ position: { x: 0, y: 0, z: 0 }, headingRad: 0 });
   }
 
@@ -91,6 +122,11 @@ export class Vehicle {
     this.lastHitAngle = 0;
     this.lastHitT = -9;
     this.pending.length = 0;
+    // SWAP (Model 2 v2): a fresh match starts with the Gatling cold —
+    // no half-finished burst, barrels stopped and back at rest angle.
+    this.gatling = null;
+    this.gatlingSpin = 0;
+    if (this.cannonBarrels) this.cannonBarrels.rotation.z = 0;
     this.pos.set(spawn.position.x, spawn.position.y, spawn.position.z);
     this.pos.y = surfaceYAt(this.pos.x, this.pos.z, this.pos.y + 4);
     this.rig.root.rotation.set(0, this.heading, 0);
@@ -145,6 +181,9 @@ export class Vehicle {
     this.removed = true;
     this.speed = 0;
     this.pending.length = 0;
+    // SWAP (Model 2 v2): death cancels a running Gatling burst.
+    this.gatling = null;
+    this.gatlingSpin = 0;
     if (this.rig && this.rig.root) this.rig.root.setEnabled(false);
   }
 
@@ -179,7 +218,16 @@ export class Vehicle {
       this.mgHeat = Math.max(0, this.mgHeat - 26 * dt);
     }
     if (inp.mg && !this.mgLockout && this.mgCd <= 0) {
-      const from = this._nodePos(this.mgNode);
+      // SWAP (Model 2 v2): when the rig provides twin fender-gun
+      // anchors (muscle car v2), rounds ALTERNATE between the left and
+      // right gun. Any other rig (pickup) keeps the single-muzzle path
+      // exactly as before. Damage / rate / spread / heat unchanged.
+      let mgNode = this.mgNode;
+      if (this.mgNodeL && this.mgNodeR) {
+        this.mgSide = !this.mgSide;
+        mgNode = this.mgSide ? this.mgNodeR : this.mgNodeL;
+      }
+      const from = this._nodePos(mgNode);
       const aim = this._aimPoint();
       const dir = aim.subtract(from).normalize();
       dir.x += (Math.random() - 0.5) * 0.02;
@@ -216,22 +264,13 @@ export class Vehicle {
         const from = this._nodePos(this.specialNode);
         // Round 14: lob lands at the fixed forward range, not on the enemy.
         fired = this.combat.lobTo('shell', this, from, this._aimPoint(LOB_FORWARD_RANGE), 260, 9.5);
-      } else {
-        // Muscle car special: arcing napalm barrage (3 canisters).
-        // Round 14: barrage is centred on the fixed forward-range point.
-        const base = this._aimPoint(LOB_FORWARD_RANGE);
-        for (let i = 0; i < 3; i++) {
-          this.pending.push({
-            t: i * 0.18,
-            fn: () => {
-              const from = this._nodePos(this.napalmNode);
-              const t = base.clone();
-              t.x += (Math.random() - 0.5) * 7;
-              t.z += (Math.random() - 0.5) * 7;
-              this.combat.lobTo('napalm', this, from, t, 0, 0);
-            },
-          });
-        }
+      } else if (!this.gatling) {
+        // SWAP (Model 2 v2): muscle car special = GATLING BARRAGE
+        // (replaces the placeholder napalm-canister barrage). One
+        // activation starts ONE burst — barrels spin up, 30 bolts,
+        // spin down; _updateGatling runs it to completion. A trigger
+        // pulled mid-burst does nothing and spends no charge.
+        this.gatling = { phase: 'spinup', t: GATLING_SPINUP_SEC, shots: GATLING_ROUNDS_PER_BURST, cd: 0 };
         fired = true;
       }
       if (fired) this.specialCharges--;
@@ -243,11 +282,54 @@ export class Vehicle {
       p.t -= dt;
       if (p.t <= 0) { p.fn(); this.pending.splice(i, 1); }
     }
+    // SWAP (Model 2 v2): run the Gatling burst state machine.
+    this._updateGatling(dt);
     // Special charge accrual: +1 every 30 s, max 2.
     this.specialTimer += dt;
     if (this.specialTimer >= 30) {
       this.specialTimer -= 30;
       this.specialCharges = Math.min(2, this.specialCharges + 1);
+    }
+  }
+
+  /**
+   * SWAP (Model 2 v2): Gatling Barrage progression (muscle car only —
+   * state is only ever created for kind 'muscle'). Phases mirror the
+   * Studio app: spinup (barrels accelerate, no fire) → firing (30 bolts
+   * at GATLING_FIRE_INTERVAL, straight forward from cannonMuzzle, same
+   * small random spread as the main gun) → spindown (barrels decay to
+   * rest, burst ends). The barrel cluster rotates on its local Z for
+   * the whole burst, exactly like the Studio model (rotation.z +=
+   * spin * dt). If the projectile pool is momentarily full a bolt is
+   * retried next frame instead of being dropped, so a completed burst
+   * always delivers exactly GATLING_ROUNDS_PER_BURST bolts.
+   */
+  _updateGatling(dt) {
+    const g = this.gatling;
+    if (!g) return;
+    if (g.phase === 'spinup') {
+      this.gatlingSpin = Math.min(GATLING_MAX_SPIN, this.gatlingSpin + (GATLING_MAX_SPIN / GATLING_SPINUP_SEC) * dt);
+      g.t -= dt;
+      if (g.t <= 0) { g.phase = 'firing'; g.cd = 0; }
+    } else if (g.phase === 'firing') {
+      this.gatlingSpin = GATLING_MAX_SPIN;
+      g.cd -= dt;
+      while (g.cd <= 0 && g.shots > 0) {
+        const from = this._nodePos(this.specialNode);
+        const dir = this._aimPoint().subtract(from).normalize();
+        dir.x += (Math.random() - 0.5) * 0.02;
+        dir.y += (Math.random() - 0.5) * 0.012;
+        if (!this.combat.fire('gatling', this, from, dir.normalize(), { speed: 130, damage: GATLING_BOLT_DAMAGE })) break;
+        g.shots--;
+        g.cd += GATLING_FIRE_INTERVAL;
+      }
+      if (g.shots <= 0) g.phase = 'spindown';
+    } else { // spindown
+      this.gatlingSpin = Math.max(0, this.gatlingSpin - GATLING_SPINDOWN_RATE * dt);
+      if (this.gatlingSpin <= 0) { this.gatling = null; this.gatlingSpin = 0; }
+    }
+    if (this.cannonBarrels && this.gatlingSpin > 0) {
+      this.cannonBarrels.rotation.z += this.gatlingSpin * dt;
     }
   }
 
