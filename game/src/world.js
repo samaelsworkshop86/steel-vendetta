@@ -340,6 +340,51 @@ export function pointBlocked(x, z, y, height) {
   return false;
 }
 
+/**
+ * FIX ROUND 15 (AI driving probes): like pointBlocked, but answers the
+ * question a DRIVER asks — "is there a wall-like face between where I
+ * am (fromX, fromZ) and this point?" Differences from pointBlocked:
+ *  - the perimeter counts as blocked (a probe point outside the arena
+ *    bounds is a wall the vehicle would be clamped against);
+ *  - ramp wedges: a probe point inside a wedge footprint is blocked
+ *    only when the face the segment enters through is solid for a
+ *    vehicle at height y — entry over the LOW run edge is drivable
+ *    (not blocked, the car should climb the ramp, not dodge it), entry
+ *    through a SIDE face or the HIGH edge is a wall unless the vehicle
+ *    is already at that surface's height. This mirrors the
+ *    collideWedgeSide rules (E3). A probe whose origin is already
+ *    inside the footprint is never blocked by that wedge (surface
+ *    following owns a car that is on the ramp).
+ * Projectiles keep using pointBlocked — this helper is AI-only, which
+ * is why it lives here as a separate export instead of changing
+ * pointBlocked's semantics for combat.
+ */
+export function driveBlocked(x, z, y, height, fromX, fromZ) {
+  if (pointBlocked(x, z, y, height)) return true;
+  if (x < BOUNDS.minX + 0.5 || x > BOUNDS.maxX - 0.5 || z < BOUNDS.minZ + 0.5 || z > BOUNDS.maxZ - 0.5) return true;
+  for (const r of RAMP_COLLIDERS) {
+    if (x < r.minX || x > r.maxX || z < r.minZ || z > r.maxZ) continue;
+    const fromIn = fromX >= r.minX && fromX <= r.maxX && fromZ >= r.minZ && fromZ <= r.maxZ;
+    if (fromIn) continue;
+    const edge = rampEntryEdge(r, x, z, fromX, fromZ);
+    if (!edge) continue;
+    if (edge === 'side') {
+      const surfY = getRampSurfaceY(r, x, z);
+      if (surfY !== null && y < surfY - 0.35) return true;
+    } else {
+      // Run edge: low end is the mounting edge (never blocks); the
+      // high end is a tall face unless the vehicle is at deck height.
+      let isLow;
+      if (edge === 'minX') isLow = r.climbSign === 1;
+      else if (edge === 'maxX') isLow = r.climbSign === -1;
+      else if (edge === 'minZ') isLow = r.climbSign === 1;
+      else isLow = r.climbSign === -1; // maxZ
+      if (!isLow && y < r.highY - 0.35) return true;
+    }
+  }
+  return false;
+}
+
 export function wrapAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
