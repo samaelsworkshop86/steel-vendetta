@@ -7,7 +7,79 @@
 // pushes the car out without zeroing its speed — a car pinned nose-in on a
 // container sits at |speed| 6-12 forever (measured 9.28 avg in the
 // fix-round-4 harness) while its position does not change at all.
-import { pointBlocked, wrapAngle, clamp, BOUNDS } from './world.js';
+//
+// FIX ROUND 15 (Aaron: the AI must DODGE obstacles, not ram them):
+// two avoidance layers replace the old single centre probe at 9.5 units
+// (one point, fixed distance, blind to the car's corners — the round-12
+// note: the OBB's corners reach structures its point probes don't see,
+// so recovery fired constantly).
+//  1. Route-around (in _updateDetour, on the 0.15 s replan cadence):
+//     if the straight line to the current target crosses a solid box,
+//     steer via a waypoint around the blocking box's nearer corner
+//     (box expanded by halfW + ~1) instead of aiming through it.
+//  2. Whiskers (per frame, in _avoidSteer): probe points at the car's
+//     front-left corner, front-centre and front-right corner, in a near
+//     ring and a far ring whose look-ahead grows with speed, tested
+//     with driveBlocked (boxes + wedge side/high faces + perimeter).
+//     A blocked whisker biases steering away from that side BEFORE
+//     contact; a blocked centre picks the clearer side (with memory,
+//     so it doesn't dither). Wedge recovery below stays untouched as
+//     the last-resort backstop — avoidance should make it rare.
+import { pointBlocked, driveBlocked, wrapAngle, clamp, BOUNDS, BOXES } from './world.js';
+
+/**
+ * Segment (x1,z1)->(x2,z2) vs one box collider expanded by margin m, in
+ * the box's local frame (slab test). Returns { t, axis, sign } for the
+ * entry point — axis 0 = entered through an X face, 1 = through a Z
+ * face; sign = the face's outward direction on that axis (-1 or +1) —
+ * or null when the segment misses, or STARTS inside the expanded box
+ * (a car already in the margin zone is the whiskers' problem, not the
+ * route planner's).
+ */
+function segBoxEntry(x1, z1, x2, z2, c, m) {
+  let ax = x1 - c.center.x;
+  let az = z1 - c.center.z;
+  let bx = x2 - c.center.x;
+  let bz = z2 - c.center.z;
+  if (c.rotationY) {
+    const cos = Math.cos(-c.rotationY);
+    const sin = Math.sin(-c.rotationY);
+    const tax = ax * cos - az * sin; az = ax * sin + az * cos; ax = tax;
+    const tbx = bx * cos - bz * sin; bz = bx * sin + bz * cos; bx = tbx;
+  }
+  const hx = c.size.x / 2 + m;
+  const hz = c.size.z / 2 + m;
+  const dx = bx - ax;
+  const dz = bz - az;
+  let tmin = 0;
+  let tmax = 1;
+  let axis = -1;
+  let sign = 0;
+  if (Math.abs(dx) < 1e-9) {
+    if (ax < -hx || ax > hx) return null;
+  } else {
+    let t1 = (-hx - ax) / dx;
+    let t2 = (hx - ax) / dx;
+    let s = -1;
+    if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; s = 1; }
+    if (t1 > tmin) { tmin = t1; axis = 0; sign = s; }
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  if (Math.abs(dz) < 1e-9) {
+    if (az < -hz || az > hz) return null;
+  } else {
+    let t1 = (-hz - az) / dz;
+    let t2 = (hz - az) / dz;
+    let s = -1;
+    if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; s = 1; }
+    if (t1 > tmin) { tmin = t1; axis = 1; sign = s; }
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  if (axis === -1) return null; // starts inside the expanded box
+  return { t: tmin, axis, sign, hx, hz };
+}
 
 export class AIDriver {
   constructor(vehicle, enemy, pickups, phase) {
@@ -38,6 +110,14 @@ export class AIDriver {
     this.lastWedgeX = null;
     this.lastWedgeZ = null;
     this.lastWedgeT = -99;
+    // --- Round 15 avoidance state ---
+    this.navActive = false; // a route-around waypoint is being followed
+    this.navX = 0;
+    this.navZ = 0;
+    this.navBox = null; // collider object the current waypoint rounds
+    this.avoidSide = 1; // last clearer side for centre blocks (+1 right, -1 left)
+    this.hitTimes = []; // AI-clock times of recent hard obstacle hits
+    this.lastHitSeen = -9; // last vehicle.lastWallHit value accounted for
   }
 
   reset() {
@@ -54,6 +134,10 @@ export class AIDriver {
     this.lastWedgeX = null;
     this.lastWedgeZ = null;
     this.lastWedgeT = -99;
+    this.navActive = false;
+    this.navBox = null;
+    this.hitTimes.length = 0;
+    this.lastHitSeen = -9;
   }
 
   _nearest(points, kind) {
@@ -104,6 +188,236 @@ export class AIDriver {
     this.tz = e.pos.z + Math.cos(e.heading) * e.speed * lead;
   }
 
+  // Same vertical test world.js applies before a box can collide with
+  // this vehicle (kept in step with verticalOverlap there): a box the
+  // car passes UNDER (overpass deck) or that sits below its deck does
+  // not block its route.
+  _vertHit(c) {
+    const v = this.v;
+    const top = c.center.y + c.size.y / 2;
+    const bot = c.center.y - c.size.y / 2;
+    return v.pos.y < top - 0.35 && v.pos.y + v.height > bot + 0.15;
+  }
+
+  // Is a candidate route-around corner usable? It must sit inside the
+  // arena and outside every OTHER box expanded by a smaller margin
+  // (so the waypoint itself is never inside a second obstacle).
+  _cornerClear(x, z, selfBox) {
+    const v = this.v;
+    if (x < BOUNDS.minX + 4 || x > BOUNDS.maxX - 4 || z < BOUNDS.minZ + 4 || z > BOUNDS.maxZ - 4) return false;
+    const m = v.halfW + 0.55;
+    for (const c of BOXES) {
+      if (c === selfBox || !this._vertHit(c)) continue;
+      let lx = x - c.center.x;
+      let lz = z - c.center.z;
+      if (c.rotationY) {
+        const cos = Math.cos(-c.rotationY);
+        const sin = Math.sin(-c.rotationY);
+        const tx = lx * cos - lz * sin;
+        lz = lx * sin + lz * cos;
+        lx = tx;
+      }
+      if (Math.abs(lx) <= c.size.x / 2 + m && Math.abs(lz) <= c.size.z / 2 + m) return false;
+    }
+    return true;
+  }
+
+  // Round 15 route-around: if the straight line from the car to its
+  // current target crosses a solid box, set a waypoint around the
+  // blocking box's nearer corner (box expanded by halfW + 1.05, corner
+  // pushed a little further out along the entry face) so the car flows
+  // around the obstacle instead of grinding along its face. Runs on
+  // the replan cadence. Three cases, in priority order:
+  //  1. KEEP: an existing waypoint whose path is still clear and whose
+  //     target line is still blocked is kept as-is (the first battle
+  //     diag showed the waypoint flip-flopping between two boxes'
+  //     corners on alternate replans, dragging the car in circles).
+  //  2. TOUCHING: the car is already inside a box's expanded margin
+  //     (pressed on its face — the segment test proper skips such
+  //     boxes, which left the planner steering along the very face
+  //     the car was grinding on, toward a distant box's corner). The
+  //     waypoint becomes the nearest corner of THAT box: drive to the
+  //     end of the wall you are pressed on, then around it.
+  //  3. BLOCKED AHEAD: the first box the target segment enters.
+  _updateDetour() {
+    const v = this.v;
+    const dx = this.tx - v.pos.x;
+    const dz = this.tz - v.pos.z;
+    if (dx * dx + dz * dz < 13 * 13) { this.navActive = false; this.navBox = null; return; }
+    const m = v.halfW + 1.05;
+    if (this.navActive) {
+      const nd = Math.hypot(this.navX - v.pos.x, this.navZ - v.pos.z);
+      if (nd >= 5) {
+        let pathBlocked = false;
+        for (const c of BOXES) {
+          if (!this._vertHit(c)) continue;
+          if (segBoxEntry(v.pos.x, v.pos.z, this.navX, this.navZ, c, v.halfW + 0.55)) { pathBlocked = true; break; }
+        }
+        if (!pathBlocked) {
+          let directBlocked = false;
+          for (const c of BOXES) {
+            if (!this._vertHit(c)) continue;
+            if (segBoxEntry(v.pos.x, v.pos.z, this.tx, this.tz, c, m)) { directBlocked = true; break; }
+          }
+          if (directBlocked) return; // keep the current waypoint
+        }
+      }
+    }
+    let blocker = null;
+    let hit = null;
+    // Case 2: a box whose expanded margin the car is already inside —
+    // its nearest face (from inside) becomes the synthetic entry face.
+    let insideDepth = Infinity;
+    for (const c of BOXES) {
+      if (!this._vertHit(c)) continue;
+      let lx = v.pos.x - c.center.x;
+      let lz = v.pos.z - c.center.z;
+      if (c.rotationY) {
+        const cos = Math.cos(-c.rotationY);
+        const sin = Math.sin(-c.rotationY);
+        const tx2 = lx * cos - lz * sin;
+        lz = lx * sin + lz * cos;
+        lx = tx2;
+      }
+      const hx = c.size.x / 2 + m;
+      const hz = c.size.z / 2 + m;
+      if (Math.abs(lx) >= hx || Math.abs(lz) >= hz) continue;
+      const faces = [
+        { d: lx + hx, axis: 0, sign: -1 },
+        { d: hx - lx, axis: 0, sign: 1 },
+        { d: lz + hz, axis: 1, sign: -1 },
+        { d: hz - lz, axis: 1, sign: 1 },
+      ];
+      let f = faces[0];
+      for (const g of faces) if (g.d < f.d) f = g;
+      if (f.d < insideDepth) {
+        insideDepth = f.d;
+        blocker = c;
+        hit = { t: 0, axis: f.axis, sign: f.sign, hx, hz };
+      }
+    }
+    // Case 3: first box the target segment enters.
+    if (!blocker) {
+      for (const c of BOXES) {
+        if (!this._vertHit(c)) continue;
+        const h = segBoxEntry(v.pos.x, v.pos.z, this.tx, this.tz, c, m);
+        if (h && (!hit || h.t < hit.t)) { blocker = c; hit = h; }
+      }
+    }
+    if (!blocker) { this.navActive = false; this.navBox = null; return; }
+    if (this.navActive && this.navBox === blocker && this._cornerClear(this.navX, this.navZ, blocker)) {
+      return; // same box, same corner still good — keep it
+    }
+    // The two corners of the expanded box on the entry face, pushed
+    // further out along the face normal, in the box's local frame.
+    // The standoff is 2.2, not a token 0.7: the waypoint protects the
+    // car's CENTRE, but the car steers toward it nose-first, and the
+    // staged diag showed the nose (halfL ahead of the centre) dipping
+    // into the real box's face while the centre was still short of
+    // the corner line — light clips on the thin barrier and the
+    // barrel cluster just past the staged container. The extra
+    // standoff starts the turn early enough for the nose to clear.
+    const cands = [];
+    if (hit.axis === 0) {
+      const lx = hit.sign * (hit.hx + 2.2);
+      cands.push([lx, -hit.hz], [lx, hit.hz]);
+    } else {
+      const lz = hit.sign * (hit.hz + 2.2);
+      cands.push([-hit.hx, lz], [hit.hx, lz]);
+    }
+    let best = null;
+    let bestCost = Infinity;
+    for (const [lx, lz] of cands) {
+      let wx = lx;
+      let wz = lz;
+      if (blocker.rotationY) {
+        const cos = Math.cos(blocker.rotationY);
+        const sin = Math.sin(blocker.rotationY);
+        wx = lx * cos - lz * sin;
+        wz = lx * sin + lz * cos;
+      }
+      wx += blocker.center.x;
+      wz += blocker.center.z;
+      if (!this._cornerClear(wx, wz, blocker)) continue;
+      const cost = Math.hypot(wx - v.pos.x, wz - v.pos.z) + Math.hypot(this.tx - wx, this.tz - wz);
+      if (cost < bestCost) { bestCost = cost; best = [wx, wz]; }
+    }
+    if (!best) { this.navActive = false; this.navBox = null; return; }
+    this.navActive = true;
+    this.navBox = blocker;
+    this.navX = best[0];
+    this.navZ = best[1];
+  }
+
+  // Round 15 whiskers: SEGMENT probes from the car's nose along the
+  // front-centre and both front corners (offset ±(halfW + 0.35)), out
+  // to a speed-scaled look-ahead. Each probe reports blocked / blocked-
+  // near (entry within the near distance). Segments, not point rings:
+  // the staged diag proved a thin obstacle (the 1.2-deep barrier just
+  // past the staged container) falls BETWEEN two point rings and is
+  // never seen — a segment entry test (segBoxEntry, the same math as
+  // the route-around) cannot skip over it. Wedges and the perimeter
+  // are still point-tested at the probe end and at the near distance
+  // (driveBlocked). Returns a steering bias: a blocked side pushes
+  // the steer AWAY from that side; a blocked centre steers toward the
+  // side with the FEWER blocked probes, re-scored every frame (the
+  // first version's sticky avoidSide memory, in dense clutter where
+  // the centre is blocked for seconds at a time, saturated the steer
+  // and drove the car in donuts — memory now only breaks exact ties).
+  // Caller runs this only in normal driving (recState 0): recovery
+  // owns the steering while it reverses AND while it drives to its
+  // escape point. No allocations: probe results are packed numbers.
+  _probeRay(ox, oz, dx, dz, far, nearD) {
+    // Returns 0 = clear, 1 = blocked far, 2 = blocked near.
+    const v = this.v;
+    const sx = v.pos.x + ox;
+    const sz = v.pos.z + oz;
+    const ex = sx + dx * far;
+    const ez = sz + dz * far;
+    let code = 0;
+    for (const c of BOXES) {
+      if (!this._vertHit(c)) continue;
+      const h = segBoxEntry(sx, sz, ex, ez, c, 0.15);
+      if (h) {
+        if (h.t * far < nearD) return 2;
+        code = 1;
+      }
+    }
+    if (code === 0 && driveBlocked(ex, ez, v.pos.y, v.height, v.pos.x, v.pos.z)) code = 1;
+    if (code < 2 && driveBlocked(sx + dx * nearD, sz + dz * nearD, v.pos.y, v.height, v.pos.x, v.pos.z)) code = 2;
+    return code;
+  }
+
+  _avoidSteer() {
+    const v = this.v;
+    const fx = Math.sin(v.heading);
+    const fz = Math.cos(v.heading);
+    const rx = fz; // vehicle right (world.js convention)
+    const rz = -fx;
+    const sp = Math.abs(v.speed);
+    const far = clamp(v.halfL + 2.6 + sp * 0.42, 8.5, 19);
+    const nearD = Math.max(v.halfL + 2.4, far * 0.52);
+    const lat = v.halfW + 0.35;
+    const nx = fx * v.halfL; // nose offset from centre
+    const nz = fz * v.halfL;
+    const C = this._probeRay(nx, nz, fx, fz, far, nearD);
+    const L = this._probeRay(nx - rx * lat, nz - rz * lat, fx, fz, far, nearD);
+    const R = this._probeRay(nx + rx * lat, nz + rz * lat, fx, fz, far, nearD);
+    let avoid = 0;
+    if (L === 2) avoid += 0.8; else if (L === 1) avoid += 0.35;
+    if (R === 2) avoid -= 0.8; else if (R === 1) avoid -= 0.35;
+    if (C > 0) {
+      const dl = this._probeRay(nx, nz, Math.sin(v.heading - 0.55), Math.cos(v.heading - 0.55), far, nearD);
+      const dr = this._probeRay(nx, nz, Math.sin(v.heading + 0.55), Math.cos(v.heading + 0.55), far, nearD);
+      const scoreL = (L === 2 ? 2 : 0) + (L > 0 ? 1 : 0) + (dl > 0 ? 1 : 0);
+      const scoreR = (R === 2 ? 2 : 0) + (R > 0 ? 1 : 0) + (dr > 0 ? 1 : 0);
+      if (scoreL < scoreR) this.avoidSide = -1;
+      else if (scoreR < scoreL) this.avoidSide = 1;
+      avoid += this.avoidSide * (C === 2 ? 1.0 : 0.55);
+    }
+    return clamp(avoid, -1, 1);
+  }
+
   _resetAnchor() {
     this.anchorX = this.v.pos.x;
     this.anchorZ = this.v.pos.z;
@@ -152,6 +466,9 @@ export class AIDriver {
     this.lastWedgeZ = v.pos.z;
     this.lastWedgeT = this.time;
     this._pickEscapePoint();
+    this.navActive = false; // round 15: recovery owns the car until clear
+    this.navBox = null;
+    this.hitTimes.length = 0;
     this.recState = 1;
     this.recT = 0.95 + (this.wedgeCount - 1) * 0.3;
     this.reverseUntil = performance.now() / 1000 + this.recT;
@@ -192,6 +509,30 @@ export class AIDriver {
       this._resetAnchor();
       return;
     }
+    // Round 15 contact escalation: repeated hard obstacle hits while
+    // driving normally count as a wedge even when the position
+    // detector sees "progress" — the battle diag showed a car creeping
+    // along a face at ~3 u/s for 30 s, displacing just enough to keep
+    // the position detector quiet while hitting the wall ~5 times a
+    // second. Three hits inside 2.5 s hands the car to the recovery
+    // backstop. Hits are only counted in normal driving; recovery
+    // periods just keep the seen-marker current.
+    if (this.recState === 0) {
+      const lh = v.lastWallHit;
+      if (lh !== this.lastHitSeen) {
+        this.lastHitSeen = lh;
+        this.hitTimes.push(this.time);
+        if (this.hitTimes.length > 5) this.hitTimes.shift();
+      }
+      while (this.hitTimes.length && this.time - this.hitTimes[0] > 2.5) this.hitTimes.shift();
+      if (this.hitTimes.length >= 3) {
+        this.hitTimes.length = 0;
+        this._startRecovery();
+        return;
+      }
+    } else {
+      this.lastHitSeen = v.lastWallHit;
+    }
     if (!this.anchorInit) this._resetAnchor();
     const adist = Math.hypot(v.pos.x - this.anchorX, v.pos.z - this.anchorZ);
     if (adist >= 3) {
@@ -218,12 +559,25 @@ export class AIDriver {
     if (this.thinkCd <= 0) {
       this.thinkCd = 0.15;
       this._replan();
+      this._updateDetour();
     }
     this._updateRecovery(dt);
     if (this.recState === 2) {
       // Escape drive overrides the hunt target until the car is clear.
       this.tx = this.escX;
       this.tz = this.escZ;
+    } else if (this.recState === 0 && this.navActive) {
+      // Round 15: route-around waypoint overrides the hunt target
+      // until the car reaches it; the next replan then re-checks
+      // whether the direct line has cleared.
+      const nd = Math.hypot(this.navX - v.pos.x, this.navZ - v.pos.z);
+      if (nd < 5) {
+        this.navActive = false;
+        this.navBox = null;
+      } else {
+        this.tx = this.navX;
+        this.tz = this.navZ;
+      }
     }
     this.secCd -= dt;
     this.specCd -= dt;
@@ -236,22 +590,15 @@ export class AIDriver {
     const diff = wrapAngle(desired - v.heading);
     let steer = clamp(diff * 1.7, -1, 1);
 
-    // Obstacle avoidance probes (skip while on a ramp / deck approach is
-    // handled naturally: probes only test solid boxes at vehicle height).
-    const fx = Math.sin(v.heading);
-    const fz = Math.cos(v.heading);
-    const probeD = 9.5;
-    const blockedC = pointBlocked(v.pos.x + fx * probeD, v.pos.z + fz * probeD, v.pos.y, v.height);
-    if (blockedC) {
-      const lx = Math.sin(v.heading - 0.55);
-      const lz = Math.cos(v.heading - 0.55);
-      const rx = Math.sin(v.heading + 0.55);
-      const rz = Math.cos(v.heading + 0.55);
-      const blockedL = pointBlocked(v.pos.x + lx * probeD, v.pos.z + lz * probeD, v.pos.y, v.height);
-      const blockedR = pointBlocked(v.pos.x + rx * probeD, v.pos.z + rz * probeD, v.pos.y, v.height);
-      if (!blockedL && blockedR) steer = -1;
-      else if (blockedL && !blockedR) steer = 1;
-      else steer = steer >= 0 ? 1 : -1;
+    // Round 15 whisker avoidance (replaces the old single centre probe
+    // at a fixed 9.5 units): corner/centre probes in near + far rings,
+    // biasing the steer away from blocked sides BEFORE contact. Only
+    // in normal driving: recovery owns the steering while it reverses
+    // (recState 1) AND while it drives to its escape point (recState
+    // 2) — the first staging trace showed whisker bias fighting the
+    // escape drive into donuts in clutter.
+    if (this.recState === 0) {
+      steer = clamp(steer + this._avoidSteer(), -1, 1);
     }
 
     // Reverse control: the recovery state machine owns reversing when it
