@@ -354,6 +354,60 @@ function buildModel2Vehicle(scene) {
     darkSteelParts.push(vFork);
   }
   for (const side of [-1, 1]) {
+    const mgHousing = CreateBox("mgHousing", { width: 0.17, height: 0.2, depth: 0.44 }, scene);
+    mgHousing.position.set(side * 1.005, 0.69, 2.4);
+    armorBlackParts.push(mgHousing);
+    const mgCover = CreateBox("mgCover", { width: 0.15, height: 0.045, depth: 0.38 }, scene);
+    mgCover.position.set(side * 1.005, 0.805, 2.38);
+    darkSteelParts.push(mgCover);
+    const mgBracket = CreateBox("mgBracket", { width: 0.06, height: 0.16, depth: 0.28 }, scene);
+    mgBracket.position.set(side * 0.92, 0.69, 2.34);
+    darkSteelParts.push(mgBracket);
+    const mgHousingTrim = CreateBox("mgHousingTrim", { width: 0.016, height: 0.075, depth: 0.24 }, scene);
+    mgHousingTrim.position.set(side * 1.082, 0.69, 2.41);
+    orangeParts.push(mgHousingTrim);
+    const mgAmmoBox = CreateBox("mgAmmoBox", { width: 0.15, height: 0.19, depth: 0.2 }, scene);
+    mgAmmoBox.position.set(side * 1.01, 0.72, 2.09);
+    darkSteelParts.push(mgAmmoBox);
+    const mgAmmoTrim = CreateBox("mgAmmoTrim", { width: 0.016, height: 0.12, depth: 0.11 }, scene);
+    mgAmmoTrim.position.set(side * 1.082, 0.72, 2.09);
+    orangeParts.push(mgAmmoTrim);
+    const mgFeed = CreateBox("mgFeed", { width: 0.09, height: 0.09, depth: 0.1 }, scene);
+    mgFeed.position.set(side * 0.995, 0.71, 2.21);
+    armorBlackParts.push(mgFeed);
+    const mgJacket = CreateCylinder(
+      "mgJacket",
+      { height: 0.4, diameter: 0.112, tessellation: 10 },
+      scene
+    );
+    mgJacket.rotation.x = Math.PI / 2;
+    mgJacket.position.set(side * 1.01, 0.69, 2.81);
+    darkSteelParts.push(mgJacket);
+    for (const bz of [2.66, 2.76, 2.86, 2.96]) {
+      const collar = CreateCylinder(
+        "mgCollar",
+        { height: 0.028, diameter: 0.132, tessellation: 10 },
+        scene
+      );
+      collar.rotation.x = Math.PI / 2;
+      collar.position.set(side * 1.01, 0.69, bz);
+      armorBlackParts.push(collar);
+    }
+    for (const bz of [2.71, 2.81, 2.91]) {
+      const slot = CreateBox("mgVent", { width: 0.118, height: 0.024, depth: 0.042 }, scene);
+      slot.position.set(side * 1.01, 0.69, bz);
+      armorBlackParts.push(slot);
+    }
+    const mgTip = CreateCylinder(
+      "mgTip",
+      { height: 0.1, diameter: 0.068, tessellation: 8 },
+      scene
+    );
+    mgTip.rotation.x = Math.PI / 2;
+    mgTip.position.set(side * 1.01, 0.69, 3.02);
+    chromeParts.push(mgTip);
+  }
+  for (const side of [-1, 1]) {
     const frontBar = CreateCylinder("cageFront", { height: 0.86, diameter: 0.065, tessellation: 8 }, scene);
     frontBar.position.set(side * 0.8, 1.38, 0.45);
     frontBar.rotation.x = -0.78;
@@ -471,9 +525,12 @@ function buildModel2Vehicle(scene) {
   const cannonMuzzleNode = track(new TransformNode("cannonMuzzle", scene));
   cannonMuzzleNode.parent = cannonRecoilNode;
   cannonMuzzleNode.position.set(0, 0.12, 1.98);
-  const mgMuzzleNode = track(new TransformNode("mgMuzzle", scene));
-  mgMuzzleNode.parent = chassisNode;
-  mgMuzzleNode.position.set(0, 2.08, 1.7);
+  const mgMuzzleL = track(new TransformNode("mgMuzzleL", scene));
+  mgMuzzleL.parent = chassisNode;
+  mgMuzzleL.position.set(-1.01, 0.69, 3.07);
+  const mgMuzzleR = track(new TransformNode("mgMuzzleR", scene));
+  mgMuzzleR.parent = chassisNode;
+  mgMuzzleR.position.set(1.01, 0.69, 3.07);
   const missileLaunchNode = track(new TransformNode("missileLaunch", scene));
   missileLaunchNode.parent = chassisNode;
   missileLaunchNode.position.set(-0.62, 1.92, -0.35);
@@ -565,7 +622,8 @@ function buildModel2Vehicle(scene) {
     cannonRecoilNode,
     cannonBarrels,
     cannonMuzzleNode,
-    mgMuzzleNode,
+    mgMuzzleL,
+    mgMuzzleR,
     missileLaunchNode,
     napalmNozzleNode,
     antennaNode,
