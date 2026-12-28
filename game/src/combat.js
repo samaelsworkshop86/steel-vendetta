@@ -53,6 +53,11 @@ export class Combat {
     const s = this.scene;
     const kinds = {
       mg: () => { const m = CreateBox('p-mg', { width: 0.14, height: 0.14, depth: 1.7 }, s); m.material = this._mat(new Color3(1, 0.85, 0.3)); return m; },
+      // SWAP (Model 2 v2): Gatling bolt — visibly bigger than an MG round
+      // (0.22 x 0.22 x 3.5, the Studio app's bolt size) with a hot
+      // REDDISH-ORANGE tracer: emissive core #FF7A1A over a #FF2A00 body.
+      // Direct-hit damage like 'mg' (see the impact branch in update).
+      gatling: () => { const m = CreateBox('p-gt', { width: 0.22, height: 0.22, depth: 3.5 }, s); m.material = this._mat(new Color3(1, 0.165, 0), new Color3(1, 0.478, 0.102)); return m; },
       missile: () => { const m = CreateBox('p-ms', { width: 0.42, height: 0.42, depth: 2.0 }, s); m.material = this._mat(new Color3(0.9, 0.35, 0.1), new Color3(0.7, 0.2, 0.05)); return m; },
       shell: () => { const m = CreateSphere('p-sh', { diameter: 0.85 }, s); m.material = this._mat(new Color3(0.25, 0.22, 0.2), new Color3(0.4, 0.1, 0.02)); return m; },
       napalm: () => { const m = CreateSphere('p-np', { diameter: 0.8 }, s); m.material = this._mat(new Color3(1, 0.45, 0.08), new Color3(0.9, 0.3, 0.02)); return m; },
@@ -296,7 +301,7 @@ export class Combat {
       p.mesh.position.y += p.vel.y * dt;
       p.mesh.position.z += p.vel.z * dt;
       const pos = p.mesh.position;
-      if (p.kind === 'missile' || p.kind === 'mg') {
+      if (p.kind === 'missile' || p.kind === 'mg' || p.kind === 'gatling') {
         p.mesh.rotation.y = Math.atan2(p.vel.x, p.vel.z);
       } else {
         p.mesh.rotation.x = -Math.atan2(p.vel.y, Math.hypot(p.vel.x, p.vel.z)) ;
@@ -324,7 +329,7 @@ export class Combat {
       if (impact) {
         p.active = false;
         p.mesh.isVisible = false;
-        if (p.kind === 'mg') {
+        if (p.kind === 'mg' || p.kind === 'gatling') {
           if (impact === 'vehicle') p.hitVehicle.takeDamage(p.damage, p.owner ? p.owner.pos : pos, p.owner);
           else this._burst(pos, false);
         } else if (p.kind === 'napalm') {
