@@ -101,11 +101,11 @@
          right edge (8% of width), hanging ~4.3px off-screen at 576px
          wide. The largest factor keeping the gun fully on-screen is
          8 / 6.55 = x1.221; x1.20 keeps a small safety margin. */
-      --d-mg: clamp(44px, min(28vh, 15.7vw), 180px);
-      --d-spec: clamp(36px, min(20.3vh, 11.4vw), 132px);
-      --d-sec: clamp(34px, min(19.2vh, 10.8vw), 125px);
-      --d-rev: clamp(30px, min(16vh, 9.0vw), 106px);
-      --d-steer: clamp(40px, min(18.4vh, 10.5vw), 120px);
+      --d-mg: clamp(60px, min(37.8vh, 21.2vw), 243px);
+      --d-spec: clamp(49px, min(27.4vh, 15.4vw), 178px);
+      --d-sec: clamp(46px, min(25.9vh, 14.6vw), 169px);
+      --d-rev: clamp(41px, min(21.6vh, 12.2vw), 143px);
+      --d-steer: clamp(54px, min(24.8vh, 14.2vw), 162px);
     }
   }
   /* The four weapon buttons must be position:fixed like .ctl intends, but
@@ -159,11 +159,15 @@
        REVERSE    13.4% of width LEFT of gun centre (right: 8% + 13.4%),
                   3.4vw BELOW gun centre (was 11.2% / 2.8vw) */
   @media (orientation: portrait) {
-    #btnSpecial { bottom:calc(15% + 15vw - var(--d-spec) / 2); }
-    #btnSecondary { right:calc(19.2% - var(--d-sec) / 2);
-      bottom:calc(15% + 8vw - var(--d-sec) / 2); }
-    #btnReverse { right:calc(21.4% - var(--d-rev) / 2);
-      bottom:calc(15% - 3.4vw - var(--d-rev) / 2); }
+    #btnMg { right:calc(11.5% - var(--d-mg) / 2); }
+    #btnSpecial { right:calc(11.5% - var(--d-spec) / 2);
+      bottom:calc(15% + 20.25vw - var(--d-spec) / 2); }
+    #btnSecondary { right:calc(26.62% - var(--d-sec) / 2);
+      bottom:calc(15% + 10.8vw - var(--d-sec) / 2); }
+    #btnReverse { right:calc(29.59% - var(--d-rev) / 2);
+      bottom:calc(15% - 4.59vw - var(--d-rev) / 2); }
+    #steerBox { left:calc(8% - var(--d-steer) / 2);
+      gap:max(0px, calc(15.39vw - var(--d-steer))); }
   }
   body.playing .ctl, body.playing #steerBox { display:flex; }
   body.playing .roundBtn.ctl { display:block; }
