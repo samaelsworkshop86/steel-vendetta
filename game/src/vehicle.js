@@ -15,6 +15,15 @@ const REVERSE_SPEED = 11;
 // the owner to tune by feel.
 const LOB_FORWARD_RANGE = 24;
 
+// Round 19: typed secondaries (Arena 1 pickup bundle). The standard
+// missile keeps its existing numbers (damage 170, blast 6.5, speed
+// 56). POWER damage = 2x standard = 340 (blast/speed unchanged).
+// HOMING damage = standard (170); its guidance turn rate is capped
+// at HOMING_TURN_RATE rad/s — fast enough to curve onto a target in
+// the open, slow enough that a structure between still blocks it.
+const POWER_MISSILE_DAMAGE = 340;
+const HOMING_TURN_RATE = 3.0;
+
 // SWAP (Model 2 v2, Dec 27, 2026): GATLING BARRAGE — the muscle car's
 // special, replacing the placeholder napalm-canister barrage. Spec is
 // Aaron's, mirrored from the Studio Model 2 app (GATLING_* constants
@@ -197,9 +206,10 @@ export class Vehicle {
    * auto-tracking turret, no aim-lead, no aiming at the enemy's
    * position. The aim point is always a point ahead of the vehicle
    * along its own heading, so the opponent has to be in front to be
-   * hit; positioning is the skill. (The only guided weapon in the
-   * design is the homing missile — a future bundle item that does
-   * not exist in the engine yet, so nothing in this round homes.)
+   * hit; positioning is the skill. (Round 19 adds the one guided
+   * exception from the design: the homing missile still LAUNCHES
+   * straight forward from this aim, then steers itself onto the
+   * enemy in flight — guidance lives in combat.js, not here.)
    * `dist` only sets where a LOBBED weapon lands; direct-fire
    * weapons (main gun, missile) use the point purely as a direction.
    */
@@ -242,10 +252,28 @@ export class Vehicle {
     if (inp.secondary && !this._prevSecondary && this.secondary.shots > 0 && this.secondary.type) {
       const type = this.secondary.type;
       let fired = false;
-      if (type === 'missile') {
+      if (type === 'standard') {
         const from = this._nodePos(this.missileNode);
         const dir = this._aimPoint().subtract(from).normalize();
         fired = this.combat.fire('missile', this, from, dir, { speed: 56, damage: 170, blast: 6.5 });
+      } else if (type === 'power') {
+        const from = this._nodePos(this.missileNode);
+        const dir = this._aimPoint().subtract(from).normalize();
+        fired = this.combat.fire('power', this, from, dir, { speed: 56, damage: POWER_MISSILE_DAMAGE, blast: 6.5 });
+      } else if (type === 'homing') {
+        const from = this._nodePos(this.missileNode);
+        const dir = this._aimPoint().subtract(from).normalize();
+        // Launches straight forward like everything else; guidance
+        // (combat._steerHoming) curves it onto the enemy afterwards.
+        fired = this.combat.fire('homing', this, from, dir, {
+          speed: 56, damage: 170, blast: 6.5,
+          homing: { target: this.enemy, turnRate: HOMING_TURN_RATE },
+        });
+      } else if (type === 'mine') {
+        // Mines are not fired — they are DROPPED behind the vehicle
+        // at ground level (combat.dropMine; deployed mines have no
+        // halo ring, hard rule).
+        fired = this.combat.dropMine(this);
       } else if (type === 'napalm') {
         const from = this._nodePos(this.napalmNode);
         // Round 14: lob lands at the fixed forward range, not on the enemy.

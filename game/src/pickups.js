@@ -1,84 +1,75 @@
-// Pickups: secondary-weapon orbs and health packs placed on the Arena 1
-// module's exported spawn points. Orb grants 2 shots (max 2 held), taken
-// orbs / health packs respawn after ~25 s.
-import { Vector3 } from '@babylonjs/core/Maths/math.vector';
-import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
-import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
-import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
-import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder';
-import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+// Pickups — ROUND 19: the generic orbs are GONE. Each Arena 1 weapon
+// point now hosts ONE TYPED pickup from the Studio pickup bundle
+// (game/lib/pickups/, used as-is): floating model + bob + pulsing neon
+// halo, driven by the module's own update(). The type is FIXED per
+// point for the whole match (distribution below). Collection grants
+// that weapon as the vehicle's secondary (vehicle.giveSecondary:
+// 2 shots, max 2 held; a different held type is replaced — see
+// FIX_NOTES). Health points host the bundle's health pickup and heal
+// +300, unchanged. Respawn ~25 s, collection radius unchanged.
 import { PICKUP_ORB_SPAWN_POINTS, HEALTH_PICKUP_POINTS } from '../lib/arena/arena1.js';
+import { createPickup as createStandard } from '../lib/pickups/standardMissile.js';
+import { createPickup as createHoming } from '../lib/pickups/homingMissile.js';
+import { createPickup as createNapalm } from '../lib/pickups/napalm.js';
+import { createPickup as createPower } from '../lib/pickups/powerMissile.js';
+import { createPickup as createMine } from '../lib/pickups/mine.js';
+import { createPickup as createHealth } from '../lib/pickups/health.js';
 
 const RESPAWN_S = 25;
 export const HEAL_AMOUNT = 300;
+
+const CREATORS = {
+  standard: createStandard,
+  homing: createHoming,
+  napalm: createNapalm,
+  power: createPower,
+  mine: createMine,
+  health: createHealth,
+};
+
+// Fixed type per weapon point, in PICKUP_ORB_SPAWN_POINTS order
+// (24 points): standard x8, homing x5, napalm x4, power x4, mine x3.
+// The sequence interleaves types so no arena zone is single-typed.
+// (Point ids in the same order: overpass w/c_n/c_s/e, plat_ne w/e,
+// ramp op_w/op_e/ne_s/jg_w/jg_e/nw/sw/e, gnd 01..10.)
+export const WEAPON_POINT_TYPES = [
+  'standard', 'homing', 'napalm', 'standard', // overpass w, c_n, c_s, e
+  'power', 'standard', // plat_ne w, e
+  'mine', 'homing', 'standard', 'power', 'napalm', 'standard', 'homing', 'power', // ramps
+  'standard', 'mine', 'napalm', 'standard', 'homing', 'power', 'standard', 'napalm', 'homing', 'mine', // ground 01..10
+];
 
 export class Pickups {
   constructor(scene) {
     this.scene = scene;
     this.orbs = [];
     this.healths = [];
-    const mkMat = (hex, emissive) => {
-      const m = new StandardMaterial('pk-mat', scene);
-      m.diffuseColor = Color3.FromHexString(hex);
-      m.emissiveColor = Color3.FromHexString(emissive);
-      m.specularColor = Color3.Black();
-      return m;
-    };
-    this.matMissile = mkMat('#7a1408', '#ff2d12');
-    this.matNapalm = mkMat('#7a3a00', '#ff8c1a');
-    this.matHealth = mkMat('#0d5c1e', '#2eff5e');
-    this.matCross = mkMat('#e8f5e9', '#b9ffcc');
     PICKUP_ORB_SPAWN_POINTS.forEach((pt, i) => {
-      const root = new TransformNode('orb-' + pt.id, scene);
-      const ball = CreateSphere('orb-ball', { diameter: 1.5 }, scene);
-      ball.parent = root;
-      const ring = CreateTorus('orb-ring', { diameter: 2.3, thickness: 0.14, tessellation: 20 }, scene);
-      ring.rotation.x = Math.PI / 2.4;
-      ring.parent = root;
-      root.position.set(pt.position.x, pt.position.y, pt.position.z);
-      this.orbs.push({ data: pt, root, ball, ring, type: 'missile', active: true, timer: 0, phase: i * 0.7 });
+      const type = WEAPON_POINT_TYPES[i];
+      const handle = CREATORS[type](scene);
+      // The module root sits ON the surface: its body hovers ~1.05
+      // above the root and its halo pulses at root level, so the root
+      // goes at surfaceY (pt.position.y is surfaceY + clearance).
+      handle.root.position.set(pt.position.x, pt.surfaceY, pt.position.z);
+      this.orbs.push({ data: pt, handle, type, active: true, timer: 0 });
     });
-    HEALTH_PICKUP_POINTS.forEach((pt, i) => {
-      const root = new TransformNode('hp-' + pt.id, scene);
-      const ball = CreateSphere('hp-ball', { diameter: 1.4 }, scene);
-      ball.material = this.matHealth;
-      ball.parent = root;
-      const c1 = CreateBox('hp-c1', { width: 1.5, height: 0.45, depth: 0.3 }, scene);
-      c1.material = this.matCross;
-      c1.parent = root;
-      const c2 = CreateBox('hp-c2', { width: 0.45, height: 1.5, depth: 0.3 }, scene);
-      c2.material = this.matCross;
-      c2.parent = root;
-      root.position.set(pt.position.x, pt.position.y, pt.position.z);
-      this.healths.push({ data: pt, root, active: true, timer: 0, phase: i * 0.9 });
+    HEALTH_PICKUP_POINTS.forEach((pt) => {
+      const handle = CREATORS.health(scene);
+      handle.root.position.set(pt.position.x, pt.surfaceY, pt.position.z);
+      this.healths.push({ data: pt, handle, active: true, timer: 0 });
     });
-  }
-
-  _applyOrbMaterial(o) {
-    const mat = o.type === 'missile' ? this.matMissile : this.matNapalm;
-    o.ball.material = mat;
-    o.ring.material = mat;
   }
 
   reset() {
-    // Alternate types, then shuffle so each match differs.
-    const types = this.orbs.map((_, i) => (i % 2 === 0 ? 'missile' : 'napalm'));
-    for (let i = types.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [types[i], types[j]] = [types[j], types[i]];
-    }
-    this.orbs.forEach((o, i) => {
-      o.type = types[i];
+    for (const o of this.orbs) {
       o.active = true;
       o.timer = 0;
-      o.root.setEnabled(true);
-      this._applyOrbMaterial(o);
-    });
+      o.handle.root.setEnabled(true);
+    }
     for (const h of this.healths) {
       h.active = true;
       h.timer = 0;
-      h.root.setEnabled(true);
+      h.handle.root.setEnabled(true);
     }
   }
 
@@ -94,11 +85,15 @@ export class Pickups {
     for (const o of this.orbs) {
       if (!o.active) {
         o.timer -= dt;
-        if (o.timer <= 0) { o.active = true; o.root.setEnabled(true); }
+        if (o.timer <= 0) { o.active = true; o.handle.root.setEnabled(true); }
         continue;
       }
-      o.root.position.y = o.data.position.y + Math.sin(elapsed * 2.2 + o.phase) * 0.22;
-      o.root.rotation.y += dt * 1.6;
+      o.handle.update(dt);
+      // Slow turntable spin (engine-side, as the old orbs spun) so the
+      // model reads from every approach angle. The halo ring and the
+      // contact shadow are radially symmetric, so the spin does not
+      // disturb the module's own visuals.
+      o.handle.root.rotation.y += dt * 0.8;
       for (const v of vehicles) {
         if (!v.alive) continue;
         const dx = v.pos.x - o.data.position.x;
@@ -107,7 +102,7 @@ export class Pickups {
           if (v.giveSecondary(o.type)) {
             o.active = false;
             o.timer = RESPAWN_S;
-            o.root.setEnabled(false);
+            o.handle.root.setEnabled(false);
           }
           break;
         }
@@ -116,11 +111,11 @@ export class Pickups {
     for (const h of this.healths) {
       if (!h.active) {
         h.timer -= dt;
-        if (h.timer <= 0) { h.active = true; h.root.setEnabled(true); }
+        if (h.timer <= 0) { h.active = true; h.handle.root.setEnabled(true); }
         continue;
       }
-      h.root.position.y = h.data.position.y + Math.sin(elapsed * 2.0 + h.phase) * 0.2;
-      h.root.rotation.y += dt * 1.2;
+      h.handle.update(dt);
+      h.handle.root.rotation.y += dt * 0.8;
       for (const v of vehicles) {
         if (!v.alive) continue;
         const dx = v.pos.x - h.data.position.x;
@@ -129,7 +124,7 @@ export class Pickups {
           if (v.heal(HEAL_AMOUNT)) {
             h.active = false;
             h.timer = RESPAWN_S;
-            h.root.setEnabled(false);
+            h.handle.root.setEnabled(false);
           }
           break;
         }

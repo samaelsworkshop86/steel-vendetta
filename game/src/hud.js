@@ -7,7 +7,7 @@ export class Hud {
   constructor() {
     this.el = {};
     for (const id of ['healthLabel', 'healthFill', 'healthText', 'enemyWrap', 'enemyLabel', 'enemyFill',
-      'fpsBox', 'secBadge', 'specBadge', 'banner', 'bannerTitle',
+      'fpsBox', 'secBadge', 'secType', 'specBadge', 'banner', 'bannerTitle',
       'dmgFront', 'dmgBack', 'dmgLeft', 'dmgRight']) {
       this.el[id] = document.getElementById(id);
     }
@@ -85,6 +85,12 @@ export class Hud {
     this.el.fpsBox.style.color = fps >= 30 ? '#eef2f6' : '#ff7a5c';
     // Badges
     this.el.secBadge.textContent = followed.secondary.shots > 0 ? String(followed.secondary.shots) : '–';
+    // Round 19: name the held secondary type under the badge count so
+    // the player knows WHAT the SECONDARY button will fire/drop.
+    const SEC_LABELS = { standard: 'STANDARD', homing: 'HOMING', power: 'POWER', napalm: 'NAPALM', mine: 'MINE' };
+    this.el.secType.textContent = followed.secondary.type
+      ? (SEC_LABELS[followed.secondary.type] || '') + ' ×' + followed.secondary.shots
+      : '';
     this.el.specBadge.textContent = String(followed.specialCharges);
     // Damage direction (only for the followed vehicle)
     if (followed.lastHitT > this._lastHitShown) {
@@ -98,8 +104,10 @@ export class Hud {
     const s = this._scale();
     ctx.drawImage(this.staticMap, 0, 0);
     if (pickups) {
+      // Round 19: minimap dots use each pickup's own neon color.
+      const PK_COLORS = { standard: '#ffb300', homing: '#b44dff', power: '#33b5ff', napalm: '#ff8a00', mine: '#ff2a2a', health: '#2eff5e' };
       for (const p of pickups.activePoints()) {
-        ctx.fillStyle = p.kind === 'health' ? '#2eff5e' : p.type === 'missile' ? '#ff4030' : '#ff9a1a';
+        ctx.fillStyle = PK_COLORS[p.type] || '#ffffff';
         ctx.beginPath();
         ctx.arc((p.x - BOUNDS.minX) * s, (p.z - BOUNDS.minZ) * s, 3.4, 0, Math.PI * 2);
         ctx.fill();

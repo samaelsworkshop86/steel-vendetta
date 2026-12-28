@@ -1,18 +1,31 @@
 // Combat: pooled projectiles, explosions, napalm burn zones, particle bursts.
 // Everything is pooled and capped per the locked performance guardrails.
-import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Vector3, Quaternion } from '@babylonjs/core/Maths/math.vector';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
+import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
 import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder';
 import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
 import '@babylonjs/core/Particles/particleSystemComponent';
 import { surfaceYAt, pointBlocked } from './world.js';
+import { createPickup as createMinePickup } from '../lib/pickups/mine.js';
 
 const MAX_PROJECTILES = 72;
 const MAX_ZONES = 6;
+// ROUND 19 — deployed mines. Blast follows the engine's standard
+// secondary convention (the standard missile: damage 170, blast 6.5).
+// Trigger is ENEMY-ONLY: the owner can drive over his own mines
+// forever without setting one off (the blast itself can still hurt
+// him if an enemy triggers it while he is close). A 1.0 s arm delay
+// after the drop protects the dropper, who starts right on top of it.
+const MINE_DAMAGE = 170;
+const MINE_BLAST_RADIUS = 6.5;
+const MINE_TRIGGER_DIST = 3.5;
+const MINE_ARM_S = 1.0;
+const MAX_MINES_PER_VEHICLE = 4;
 
 function makeSpriteTexture(scene) {
   const tex = new DynamicTexture('sv-sprite', { width: 64, height: 64 }, scene, false);
@@ -37,6 +50,7 @@ export class Combat {
     this.bursts = [];
     this.flashes = [];
     this.deathFx = [];
+    this.mines = []; // round 19 deployed-mine pool (built lazily)
     this.quality = 0; // 0 high, 1 med, 2 low
     this._buildPools();
   }
@@ -58,12 +72,67 @@ export class Combat {
       // REDDISH-ORANGE tracer: emissive core #FF7A1A over a #FF2A00 body.
       // Direct-hit damage like 'mg' (see the impact branch in update).
       gatling: () => { const m = CreateBox('p-gt', { width: 0.22, height: 0.22, depth: 3.5 }, s); m.material = this._mat(new Color3(1, 0.165, 0), new Color3(1, 0.478, 0.102)); return m; },
-      missile: () => { const m = CreateBox('p-ms', { width: 0.42, height: 0.42, depth: 2.0 }, s); m.material = this._mat(new Color3(0.9, 0.35, 0.1), new Color3(0.7, 0.2, 0.05)); return m; },
+      // ROUND 19 projectile looks, matched to Aaron's in-flight
+      // references (cheap pooled boxes/cones, combat.js style):
+      // standard = silver body, red tip, orange flame core at the tail.
+      missile: () => {
+        const m = CreateBox('p-ms', { width: 0.4, height: 0.4, depth: 1.9 }, s);
+        m.material = this._mat(new Color3(0.72, 0.75, 0.8), new Color3(0.1, 0.1, 0.11));
+        const tip = CreateCylinder('p-ms-tip', { diameterTop: 0.02, diameterBottom: 0.4, height: 0.55, tessellation: 10 }, s);
+        tip.material = this._mat(new Color3(0.85, 0.08, 0.05), new Color3(0.35, 0.02, 0.01));
+        tip.rotation.x = Math.PI / 2;
+        tip.position.z = 1.2;
+        tip.parent = m;
+        const core = CreateBox('p-ms-core', { width: 0.2, height: 0.2, depth: 0.5 }, s);
+        core.material = this._mat(new Color3(1, 0.45, 0.05), new Color3(1, 0.5, 0.05));
+        core.position.z = -1.1;
+        core.parent = m;
+        return m;
+      },
+      // power = same family but VISIBLY larger, orange-red tip, blue
+      // accent band + blue core (the blue-stream reference).
+      power: () => {
+        const m = CreateBox('p-pw', { width: 0.6, height: 0.6, depth: 2.7 }, s);
+        m.material = this._mat(new Color3(0.72, 0.75, 0.8), new Color3(0.1, 0.1, 0.11));
+        const tip = CreateCylinder('p-pw-tip', { diameterTop: 0.02, diameterBottom: 0.6, height: 0.8, tessellation: 10 }, s);
+        tip.material = this._mat(new Color3(0.9, 0.25, 0.05), new Color3(0.4, 0.08, 0.01));
+        tip.rotation.x = Math.PI / 2;
+        tip.position.z = 1.72;
+        tip.parent = m;
+        const band = CreateBox('p-pw-band', { width: 0.64, height: 0.64, depth: 0.34 }, s);
+        band.material = this._mat(new Color3(0.1, 0.35, 0.9), new Color3(0.15, 0.5, 1));
+        band.position.z = -0.95;
+        band.parent = m;
+        const core = CreateBox('p-pw-core', { width: 0.3, height: 0.3, depth: 0.6 }, s);
+        core.material = this._mat(new Color3(0.3, 0.65, 1), new Color3(0.2, 0.6, 1));
+        core.position.z = -1.55;
+        core.parent = m;
+        return m;
+      },
+      // homing = dark body, purple tip, purple glow at the tail (the
+      // purple in-flight reference). Steering lives in update().
+      homing: () => {
+        const m = CreateBox('p-hm', { width: 0.36, height: 0.36, depth: 1.9 }, s);
+        m.material = this._mat(new Color3(0.13, 0.09, 0.22), new Color3(0.16, 0.05, 0.3));
+        const tip = CreateCylinder('p-hm-tip', { diameterTop: 0.02, diameterBottom: 0.36, height: 0.5, tessellation: 10 }, s);
+        tip.material = this._mat(new Color3(0.55, 0.2, 0.95), new Color3(0.45, 0.15, 0.9));
+        tip.rotation.x = Math.PI / 2;
+        tip.position.z = 1.18;
+        tip.parent = m;
+        const glow = CreateSphere('p-hm-glow', { diameter: 0.95 }, s);
+        const gm = this._mat(new Color3(0.62, 0.3, 1), new Color3(0.62, 0.3, 1));
+        gm.alpha = 0.38;
+        gm.disableLighting = true;
+        glow.material = gm;
+        glow.position.z = -1.15;
+        glow.parent = m;
+        return m;
+      },
       shell: () => { const m = CreateSphere('p-sh', { diameter: 0.85 }, s); m.material = this._mat(new Color3(0.25, 0.22, 0.2), new Color3(0.4, 0.1, 0.02)); return m; },
       napalm: () => { const m = CreateSphere('p-np', { diameter: 0.8 }, s); m.material = this._mat(new Color3(1, 0.45, 0.08), new Color3(0.9, 0.3, 0.02)); return m; },
     };
     for (let i = 0; i < MAX_PROJECTILES; i++) {
-      const p = { mesh: null, vel: new Vector3(), active: false, kind: 'mg', owner: null, damage: 0, blast: 0, gravity: 0, age: 0 };
+      const p = { mesh: null, vel: new Vector3(), active: false, kind: 'mg', owner: null, damage: 0, blast: 0, gravity: 0, age: 0, homing: null, speed: 0 };
       p.spawnMesh = (kind) => {
         if (p.mesh) p.mesh.dispose();
         p.mesh = kinds[kind]();
@@ -210,6 +279,9 @@ export class Combat {
     p.damage = opts.damage;
     p.blast = opts.blast || 0;
     p.gravity = opts.gravity || 0;
+    // Round 19: homing guidance state ({ target, turnRate } or null).
+    p.homing = opts.homing || null;
+    p.speed = opts.speed;
     p.age = 0;
     p.vel.copyFrom(dir).scaleInPlace(opts.speed);
     p.mesh.position.copyFrom(from);
@@ -219,6 +291,35 @@ export class Combat {
     if (kind === 'shell' || kind === 'napalm') p.mesh.rotation.x = -Math.atan2(p.vel.y, Math.hypot(p.vel.x, p.vel.z));
     p.active = true;
     return true;
+  }
+
+  /**
+   * Round 19 homing guidance: rotate the velocity direction toward
+   * the target's centre, capped at the projectile's turn rate
+   * (rad/s), speed held constant. The missile launches straight (the
+   * forward-fire rule) and only starts curving once airborne. If the
+   * target dies mid-flight the missile just flies straight on.
+   */
+  _steerHoming(p, dt) {
+    const t = p.homing.target;
+    if (!t || !t.alive) { p.homing = null; return; }
+    const pos = p.mesh.position;
+    const desired = this._hDesired || (this._hDesired = new Vector3());
+    const cur = this._hCur || (this._hCur = new Vector3());
+    const axis = this._hAxis || (this._hAxis = new Vector3());
+    desired.set(t.pos.x - pos.x, (t.pos.y + 1.1) - pos.y, t.pos.z - pos.z);
+    if (desired.lengthSquared() < 0.01) return;
+    desired.normalize();
+    cur.copyFrom(p.vel).normalize();
+    const dot = Math.max(-1, Math.min(1, Vector3.Dot(cur, desired)));
+    const angle = Math.acos(dot);
+    if (angle < 1e-4) return;
+    Vector3.CrossToRef(cur, desired, axis);
+    if (axis.lengthSquared() < 1e-8) return; // exactly opposite: keep straight
+    axis.normalize();
+    const q = Quaternion.RotationAxis(axis, Math.min(angle, p.homing.turnRate * dt));
+    cur.rotateByQuaternionToRef(q, cur);
+    p.vel.copyFrom(cur).scaleInPlace(p.speed);
   }
 
   /** Ballistic lob that lands near targetPos: fixed 58° launch, solved speed. */
@@ -279,6 +380,89 @@ export class Combat {
     this._flash(pos, 14);
   }
 
+  /**
+   * Round 19: one pooled deployed-mine visual — the Studio bundle's
+   * mine model with its halo ring REMOVED (hard rule: a deployed mine
+   * has NO ring; only the mine PICKUP pulses). The handle's update()
+   * is never called (no bob, no pulse): the body node is lowered so
+   * the hull rests on the ground and the halo mesh is disposed.
+   */
+  _makeMineSlot() {
+    const handle = createMinePickup(this.scene);
+    const root = handle.root;
+    const body = root.getChildTransformNodes(false).find((n) => n.name === 'pickup_mine_body');
+    if (body) body.position.y = 0.24; // hull bottom (-0.22) rests on the surface
+    const haloMesh = root.getChildMeshes(false).find((m) => m.name.endsWith('_halo'));
+    if (haloMesh) haloMesh.dispose();
+    root.setEnabled(false);
+    const slot = { handle, root, active: false, owner: null, armT: 0, age: 0 };
+    this.mines.push(slot);
+    return slot;
+  }
+
+  /**
+   * Drop a mine behind the vehicle at ground level. Cap
+   * MAX_MINES_PER_VEHICLE active per owner — the owner's OLDEST mine
+   * is removed when the cap is exceeded. Returns false only if no
+   * slot can be provided (cannot happen with 2 vehicles x cap 4 = the
+   * pool size of 8).
+   */
+  dropMine(owner) {
+    const minePoolMax = MAX_MINES_PER_VEHICLE * 2;
+    let mineCount = 0;
+    let oldest = null;
+    for (const m of this.mines) {
+      if (m.active && m.owner === owner) {
+        mineCount++;
+        if (!oldest || m.age > oldest.age) oldest = m;
+      }
+    }
+    let slot = this.mines.find((m) => !m.active);
+    if (!slot && this.mines.length < minePoolMax) slot = this._makeMineSlot();
+    if (!slot) slot = oldest; // recycle the owner's oldest
+    if (!slot) return false;
+    if (mineCount >= MAX_MINES_PER_VEHICLE && oldest && slot !== oldest) {
+      oldest.active = false;
+      oldest.root.setEnabled(false);
+    }
+    const back = owner.halfL + 1.4;
+    const bx = owner.pos.x - Math.sin(owner.heading) * back;
+    const bz = owner.pos.z - Math.cos(owner.heading) * back;
+    const by = surfaceYAt(bx, bz, owner.pos.y + 2);
+    slot.root.position.set(bx, by + 0.02, bz);
+    slot.root.rotation.set(0, owner.heading, 0);
+    slot.owner = owner;
+    slot.armT = MINE_ARM_S;
+    slot.age = 0;
+    slot.active = true;
+    slot.root.setEnabled(true);
+    return true;
+  }
+
+  _updateMines(dt) {
+    if (!this.mines.length) return;
+    for (const m of this.mines) {
+      if (!m.active) continue;
+      m.age += dt;
+      if (m.armT > 0) { m.armT -= dt; continue; }
+      if (!this.vehicles) continue;
+      for (const v of this.vehicles) {
+        if (v === m.owner || !v.alive) continue; // enemy-only trigger
+        const dx = v.pos.x - m.root.position.x;
+        const dz = v.pos.z - m.root.position.z;
+        if (dx * dx + dz * dz < MINE_TRIGGER_DIST * MINE_TRIGGER_DIST &&
+            Math.abs(v.pos.y - m.root.position.y) < 3) {
+          const pos = m.root.position.clone();
+          pos.y += 0.3;
+          m.active = false;
+          m.root.setEnabled(false);
+          this.explode(pos, MINE_BLAST_RADIUS, MINE_DAMAGE, m.owner);
+          break;
+        }
+      }
+    }
+  }
+
   spawnBurnZone(pos, owner) {
     const z = this.zones.find((x) => !x.active) || this.zones[0];
     const y = surfaceYAt(pos.x, pos.z, pos.y + 2);
@@ -292,16 +476,19 @@ export class Combat {
   }
 
   update(dt) {
+    // Round 19: deployed mines (proximity, enemy-only trigger)
+    this._updateMines(dt);
     // Projectiles
     for (const p of this.projectiles) {
       if (!p.active) continue;
       p.age += dt;
+      if (p.homing) this._steerHoming(p, dt);
       if (p.gravity) p.vel.y -= p.gravity * dt;
       p.mesh.position.x += p.vel.x * dt;
       p.mesh.position.y += p.vel.y * dt;
       p.mesh.position.z += p.vel.z * dt;
       const pos = p.mesh.position;
-      if (p.kind === 'missile' || p.kind === 'mg' || p.kind === 'gatling') {
+      if (p.kind === 'missile' || p.kind === 'power' || p.kind === 'homing' || p.kind === 'mg' || p.kind === 'gatling') {
         p.mesh.rotation.y = Math.atan2(p.vel.x, p.vel.z);
       } else {
         p.mesh.rotation.x = -Math.atan2(p.vel.y, Math.hypot(p.vel.x, p.vel.z)) ;
@@ -393,7 +580,9 @@ export class Combat {
   sparks(pos) { this._burst(pos, false); }
 
   clear() {
-    for (const p of this.projectiles) { p.active = false; if (p.mesh) p.mesh.isVisible = false; }
+    // Round 19: a restart removes every deployed mine.
+    for (const m of this.mines) { m.active = false; m.owner = null; m.root.setEnabled(false); }
+    for (const p of this.projectiles) { p.active = false; p.homing = null; if (p.mesh) p.mesh.isVisible = false; }
     for (const z of this.zones) { z.active = false; z.mesh.isVisible = false; z.ps.stop(); }
     for (const s of this.deathFx) {
       s.t = 0;

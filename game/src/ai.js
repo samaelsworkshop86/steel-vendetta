@@ -624,10 +624,22 @@ export class AIDriver {
     const diffE = wrapAngle(Math.atan2(edx, edz) - v.heading);
     inp.mg = e.alive && distE < 58 && Math.abs(diffE) < 0.16 && !reversing;
     if (e.alive && this.secCd <= 0 && v.secondary.shots > 0) {
-      if (v.secondary.type === 'missile' && distE > 13 && distE < 56 && Math.abs(diffE) < 0.25) {
+      // Round 19: gates per typed secondary. Standard/power keep the
+      // old missile gate (straight forward — the enemy must be ahead).
+      // Homing gets a wider gate because it curves after launch.
+      // Mines are DROPPED, not fired: drop one when the enemy is
+      // close BEHIND (|diffE| near PI) so he runs over it.
+      const t = v.secondary.type;
+      if ((t === 'standard' || t === 'power') && distE > 13 && distE < 56 && Math.abs(diffE) < 0.25) {
         this.secPulse = 0.06;
         this.secCd = 1.5;
-      } else if (v.secondary.type === 'napalm' && distE < 27 && Math.abs(diffE) < 0.35) {
+      } else if (t === 'homing' && distE > 10 && distE < 64 && Math.abs(diffE) < 0.55) {
+        this.secPulse = 0.06;
+        this.secCd = 1.5;
+      } else if (t === 'napalm' && distE < 27 && Math.abs(diffE) < 0.35) {
+        this.secPulse = 0.06;
+        this.secCd = 1.5;
+      } else if (t === 'mine' && distE < 16 && Math.abs(diffE) > 2.65) {
         this.secPulse = 0.06;
         this.secCd = 1.5;
       }
