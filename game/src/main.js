@@ -7,6 +7,7 @@ import { Scene } from '@babylonjs/core/scene';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Color4 } from '@babylonjs/core/Maths/math.color';
+import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import { buildArena, VEHICLE_SPAWN_POINTS } from '../lib/arena/arena1.js';
 import { createSharedMaterials } from '../lib/vehicles/model1Textures.js';
 import { buildDesertPickup } from '../lib/vehicles/desertPickup.js';
@@ -101,13 +102,30 @@ function boot() {
   const rig1 = buildDesertPickup(scene, mats1);
   const rig2 = buildModel2Vehicle(scene);
   // Let the arena's shadow generator cover the vehicles too (best effort).
+  const shadowGens = [];
   try {
     for (const light of scene.lights) {
       const sg = light.getShadowGenerator && light.getShadowGenerator();
       if (sg) {
         for (const m of rig1.shadowCasters || []) sg.addShadowCaster(m);
         for (const m of rig2.shadowMeshes || []) sg.addShadowCaster(m);
+        shadowGens.push(sg);
       }
+    }
+    // FIX ROUND 16 (smooth shadows): the map modules create their shadow
+    // generator at 512px with filtering OFF, spread over the whole arena —
+    // that is why vehicle shadows come out stair-stepped. Normalize quality
+    // HERE, in the engine, so every map benefits: 2048px map + PCF soft
+    // filtering at high quality. The mapSize setter recreates the shadow
+    // map and carries the caster render list over (Babylon's
+    // recreateShadowMap tracks it), so the arena casters and the vehicle
+    // casters added above survive; the occlusion module looks the
+    // generator up per swap, so its later caster swaps still land.
+    // Bias/normalBias stay exactly as the map set them.
+    for (const sg of shadowGens) {
+      sg.usePercentageCloserFiltering = true;
+      sg.filteringQuality = ShadowGenerator.QUALITY_HIGH;
+      if (sg.mapSize !== 2048) sg.mapSize = 2048;
     }
   } catch (e) { /* shadows are optional */ }
 
@@ -123,7 +141,7 @@ function boot() {
   // fade out (engine layer; clones the arena's materials per mesh).
   const occlusion = new OcclusionFader(scene);
   G = {
-    engine, scene, camera, arenaHandle, combat, pickups, v1, v2, hud, input, occlusion,
+    engine, scene, camera, arenaHandle, combat, pickups, v1, v2, hud, input, occlusion, shadowGens,
     ai1: new AIDriver(v1, v2, pickups, 0),
     ai2: new AIDriver(v2, v1, pickups, 0.07),
     followed: v2, // chase camera follows the muscle car by default
@@ -193,10 +211,18 @@ function step(dt) {
     G._acc = 0;
     if (G.fps < 30) G._lowT++;
     else G._lowT = 0;
-    if (G._lowT >= 2 && G._qLevel < 2) {
+    if (G._lowT >= 2 && G._qLevel < 3) {
       G._qLevel++;
       G._lowT = 0;
       if (G._qLevel === 1) {
+        // FIX ROUND 16: cheapest step first — drop the shadow map from
+        // 2048 to 1024 before touching render scale or combat quality.
+        // Shadows stay ON and PCF-filtered at this rung; they are only
+        // disabled at the last rung below, as before.
+        for (const sg of G.shadowGens) {
+          try { if (sg.mapSize !== 1024) sg.mapSize = 1024; } catch (e) { /* optional */ }
+        }
+      } else if (G._qLevel === 2) {
         G.engine.setHardwareScalingLevel(1);
         G.combat.setQuality(1);
       } else {
