@@ -45,7 +45,8 @@ export interface VehicleRig {
   cannonRecoilNode: TransformNode;
   cannonBarrels: TransformNode;
   cannonMuzzleNode: TransformNode;
-  mgMuzzleNode: TransformNode;
+  mgMuzzleL: TransformNode;
+  mgMuzzleR: TransformNode;
   missileLaunchNode: TransformNode;
   napalmNozzleNode: TransformNode;
   antennaNode: TransformNode;
