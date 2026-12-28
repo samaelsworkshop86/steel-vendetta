@@ -131,6 +131,10 @@
     width:var(--d-rev); height:var(--d-rev); font-size:calc(var(--d-rev) * 0.17); }
   #btnSecondary { right:calc(17.3% - var(--d-sec) / 2); bottom:calc(26.9% - var(--d-sec) / 2);
     width:var(--d-sec); height:var(--d-sec); font-size:calc(var(--d-sec) * 0.155); }
+  /* Round 19: held-secondary type label inside the SECONDARY button
+     (e.g. "HOMING ×2") — the button itself does not move or resize. */
+  #secType { display:block; margin-top:2px; font-size:calc(var(--d-sec) * 0.115);
+    font-weight:900; letter-spacing:.04em; color:#ffd76a; text-shadow:0 1px 2px #000; }
   #btnSpecial { right:calc(8% - var(--d-spec) / 2); bottom:calc(37.3% - var(--d-spec) / 2);
     width:var(--d-spec); height:var(--d-spec); font-size:calc(var(--d-spec) * 0.17);
     background:rgba(90,40,160,.66); }
@@ -301,7 +305,7 @@
 <!-- Takeover controls: weapon arc bottom-right -->
 <button class="roundBtn ctl" id="btnMg">MAIN<br/>GUN</button>
 <button class="roundBtn ctl" id="btnReverse">REVERSE</button>
-<button class="roundBtn ctl" id="btnSecondary">SECONDARY<span class="badge" id="secBadge">0</span></button>
+<button class="roundBtn ctl" id="btnSecondary">SECONDARY<span class="badge" id="secBadge">0</span><span id="secType"></span></button>
 <button class="roundBtn ctl" id="btnSpecial">SPECIAL<span class="badge" id="specBadge">0</span></button>
 
 <div class="hud" id="hint">AI vs AI demo — tap TAKE OVER to drive &nbsp;•&nbsp; Keys: ◀ ▶ steer · SPACE gun · ↓ reverse · F secondary · G special</div>
