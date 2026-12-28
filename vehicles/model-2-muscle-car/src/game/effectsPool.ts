@@ -67,12 +67,15 @@ export interface NapalmPatch {
 export class EffectsPool {
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly tracers: ParticleSlot[] = [];
+  private readonly gatlingBolts: ParticleSlot[] = [];
   private readonly sparks: ParticleSlot[] = [];
   private readonly firePuffs: ParticleSlot[] = [];
   private readonly smokePuffs: ParticleSlot[] = [];
   private readonly muzzleMesh: Mesh;
+  private readonly gatlingMuzzleMesh: Mesh;
   private muzzleLife = 0;
   private muzzleMaxLife = 0.08;
+  private gatlingMuzzleLife = 0;
 
   public readonly missiles: ProjectileMissile[] = [];
   public readonly shells: ProjectileShell[] = [];
@@ -80,6 +83,7 @@ export class EffectsPool {
   public readonly napalmPatches: NapalmPatch[] = [];
 
   private tracerCursor = 0;
+  private gatlingBoltCursor = 0;
   private sparkCursor = 0;
   private fireCursor = 0;
   private smokeCursor = 0;
@@ -130,13 +134,25 @@ export class EffectsPool {
     matPatch.emissiveColor = new Color3(0.95, 0.28, 0.04);
     matPatch.alpha = 0.82;
 
-    // 22 fast MG tracer bolts
+    // 22 fast MG tracer bolts (warm yellow-amber)
     for (let i = 0; i < 22; i++) {
       const m = track(CreateBox(`fxTracer_${i}`, { width: 0.11, height: 0.11, depth: 2.8 }, scene));
       m.material = matTracer;
       m.isVisible = false;
       m.isPickable = false;
       this.tracers.push({ mesh: m, vel: Vector3.Zero(), age: 0, life: 0.25, startScale: 1, endScale: 0.6, gravity: 0, active: false });
+    }
+
+    // 28 heavier Gatling Barrage bolt tracers (glowing reddish-orange, flat straight fire)
+    const matGatlingBolt = track(new StandardMaterial('fxGatlingBoltMat', scene));
+    matGatlingBolt.disableLighting = true;
+    matGatlingBolt.emissiveColor = new Color3(1.0, 0.22, 0.03);
+    for (let i = 0; i < 28; i++) {
+      const m = track(CreateBox(`fxGatlingBolt_${i}`, { width: 0.22, height: 0.22, depth: 3.5 }, scene));
+      m.material = matGatlingBolt;
+      m.isVisible = false;
+      m.isPickable = false;
+      this.gatlingBolts.push({ mesh: m, vel: Vector3.Zero(), age: 0, life: 0.55, startScale: 1, endScale: 0.78, gravity: 0, active: false });
     }
 
     // 36 sharp spark streaks
@@ -166,11 +182,20 @@ export class EffectsPool {
       this.smokePuffs.push({ mesh: m, vel: Vector3.Zero(), age: 0, life: 0.9, startScale: 0.55, endScale: 2.2, gravity: 1.8, active: false });
     }
 
-    // Shared muzzle flash star burst
+    // Shared muzzle flash star burst (MG) + dedicated reddish-orange Gatling muzzle flash
     this.muzzleMesh = track(CreateIcoSphere('fxMuzzleFlash', { radius: 0.55, subdivisions: 1 }, scene));
     this.muzzleMesh.material = matMuzzle;
     this.muzzleMesh.isVisible = false;
     this.muzzleMesh.isPickable = false;
+
+    const matGatlingMuzzle = track(new StandardMaterial('fxGatlingMuzzleMat', scene));
+    matGatlingMuzzle.disableLighting = true;
+    matGatlingMuzzle.emissiveColor = new Color3(1.0, 0.28, 0.05);
+    matGatlingMuzzle.alpha = 0.95;
+    this.gatlingMuzzleMesh = track(CreateIcoSphere('fxGatlingMuzzle', { radius: 0.58, subdivisions: 1 }, scene));
+    this.gatlingMuzzleMesh.material = matGatlingMuzzle;
+    this.gatlingMuzzleMesh.isVisible = false;
+    this.gatlingMuzzleMesh.isPickable = false;
 
     // 4 visible missiles
     for (let i = 0; i < 4; i++) {
@@ -238,6 +263,13 @@ export class EffectsPool {
     this.muzzleMaxLife = duration;
   }
 
+  public triggerGatlingMuzzleFlash(pos: Vector3, scale = 0.85, duration = 0.045) {
+    this.gatlingMuzzleMesh.position.copyFrom(pos);
+    this.gatlingMuzzleMesh.scaling.setAll(scale);
+    this.gatlingMuzzleMesh.isVisible = true;
+    this.gatlingMuzzleLife = duration;
+  }
+
   public spawnTracer(start: Vector3, dir: Vector3, speed = 82) {
     const slot = this.tracers[this.tracerCursor];
     this.tracerCursor = (this.tracerCursor + 1) % this.tracers.length;
@@ -248,6 +280,21 @@ export class EffectsPool {
     slot.life = 0.42;
     slot.startScale = 1;
     slot.endScale = 0.55;
+    slot.mesh.scaling.setAll(1);
+    slot.mesh.isVisible = true;
+    slot.active = true;
+  }
+
+  public spawnGatlingBolt(start: Vector3, dir: Vector3, speed = 78) {
+    const slot = this.gatlingBolts[this.gatlingBoltCursor];
+    this.gatlingBoltCursor = (this.gatlingBoltCursor + 1) % this.gatlingBolts.length;
+    slot.mesh.position.copyFrom(start);
+    slot.vel.copyFrom(dir).scaleInPlace(speed);
+    slot.mesh.lookAt(start.add(dir));
+    slot.age = 0;
+    slot.life = 0.62;
+    slot.startScale = 1;
+    slot.endScale = 0.78;
     slot.mesh.scaling.setAll(1);
     slot.mesh.isVisible = true;
     slot.active = true;
@@ -435,6 +482,13 @@ export class EffectsPool {
       }
     }
 
+    if (this.gatlingMuzzleLife > 0) {
+      this.gatlingMuzzleLife -= dt;
+      if (this.gatlingMuzzleLife <= 0) {
+        this.gatlingMuzzleMesh.isVisible = false;
+      }
+    }
+
     const updateSlots = (slots: ParticleSlot[]) => {
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i];
@@ -458,6 +512,7 @@ export class EffectsPool {
     };
 
     updateSlots(this.tracers);
+    updateSlots(this.gatlingBolts);
     updateSlots(this.sparks);
     updateSlots(this.firePuffs);
     updateSlots(this.smokePuffs);
