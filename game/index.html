@@ -104,8 +104,8 @@
       --d-mg: clamp(60px, min(37.8vh, 21.2vw), 243px);
       --d-spec: clamp(49px, min(27.4vh, 15.4vw), 178px);
       --d-sec: clamp(46px, min(25.9vh, 14.6vw), 169px);
-      --d-rev: clamp(41px, min(21.6vh, 12.2vw), 143px);
-      --d-steer: clamp(54px, min(24.8vh, 14.2vw), 162px);
+      --d-rev: clamp(51px, min(27vh, 15.25vw), 179px);
+      --d-steer: clamp(68px, min(31vh, 17.75vw), 203px);
     }
   }
   /* The four weapon buttons must be position:fixed like .ctl intends, but
@@ -164,10 +164,10 @@
       bottom:calc(15% + 20.25vw - var(--d-spec) / 2); }
     #btnSecondary { right:calc(26.62% - var(--d-sec) / 2);
       bottom:calc(15% + 10.8vw - var(--d-sec) / 2); }
-    #btnReverse { right:calc(29.59% - var(--d-rev) / 2);
-      bottom:calc(15% - 4.59vw - var(--d-rev) / 2); }
-    #steerBox { left:calc(8% - var(--d-steer) / 2);
-      gap:max(0px, calc(15.39vw - var(--d-steer))); }
+    #btnReverse { right:calc(30.29% - var(--d-rev) / 2);
+      bottom:calc(15% - 5.29vw - var(--d-rev) / 2); }
+    #steerBox { left:calc(10% - var(--d-steer) / 2);
+      gap:max(0px, calc(19.24vw - var(--d-steer))); }
   }
   body.playing .ctl, body.playing #steerBox { display:flex; }
   body.playing .roundBtn.ctl { display:block; }
