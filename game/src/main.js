@@ -219,6 +219,7 @@ function step(dt) {
         veh.rig.root.rotation.y = veh.heading;
       }
     }
+    G.combat.updateWreckDebris(dt); // debris finishes flying/settling
     // Combat is frozen too: a stray projectile must not damage or
     // kill the winner after the banner. Explosion particles are
     // Babylon particle systems and finish on render regardless.
