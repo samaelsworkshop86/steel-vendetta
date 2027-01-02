@@ -63,13 +63,15 @@ export function desiredSpeed(s) {
   } else if (s.navActive) {
     // Route-around waypoint is a pass-through corner, not a stop:
     // keep rolling around it, but do not take the corner at top speed.
-    situation = clamp(9 + distT * 0.8, 12, 30);
+    situation = clamp(8 + distT * 0.7, 11, 28);
   } else if (s.mode === 'orb' || s.mode === 'health') {
     // Pickup approach: taper with distance so the car arrives at the
     // 3.4-unit collection radius slow enough to actually hit it.
-    // 30+ units out is still near full speed; 12 out is ~15; the
-    // final approach is ~9.
-    situation = clamp(6 + distT * 0.75, 8, TOP_SPEED);
+    // Visual test round 1 still saw approaches missed at the old
+    // taper, so this is tighter: 20 out is ~17, 12 out is ~12, the
+    // final approach is ~7-9 (turning radius ~4-5, inside the
+    // collection radius instead of swinging past it).
+    situation = clamp(4 + distT * 0.65, 7, TOP_SPEED);
   } else if (s.mode === 'cruise') {
     situation = 18;
   } else {
@@ -84,11 +86,14 @@ export function desiredSpeed(s) {
 
   // 3. Obstacles: a strong whisker bias means something solid is in
   //    the near probe ring. Ease off while steering around it instead
-  //    of arriving at the wall at full speed.
+  //    of arriving at the wall at full speed. Caps are firm because
+  //    braking 33 -> 14 needs ~15 units, about the whiskers' far
+  //    look-ahead at top speed: waiting for a near-ring block is
+  //    already too late to shed the speed (visual test round 1).
   const avoid = Math.abs(s.avoid || 0);
-  if (avoid >= 0.9) want = Math.min(want, 13);
-  else if (avoid >= 0.55) want = Math.min(want, 18);
-  else if (avoid >= 0.3) want = Math.min(want, 23);
+  if (avoid >= 0.9) want = Math.min(want, 10);
+  else if (avoid >= 0.55) want = Math.min(want, 14);
+  else if (avoid >= 0.3) want = Math.min(want, 18);
 
   return clamp(want, 0, TOP_SPEED);
 }
@@ -110,4 +115,28 @@ export function managedSpeed(current, desired, dt, accelRate, brakeRate) {
     return Math.max(target, current - brakeRate * dt);
   }
   return current;
+}
+
+/**
+ * Wedge/progress verdict over a fixed time window.
+ *
+ * The old detector reset its anchor whenever the car displaced 3
+ * units, so a car CREEPING along a container face at ~3 units/s
+ * reset the stuck timer forever — visual test round 1 watched one
+ * grind for roughly 10 seconds. With the speed brain the car also
+ * re-accelerates slowly after a wall hit, so hit-based escalation
+ * fires less often. This verdict instead asks, over a full window:
+ * did the car actually get anywhere?
+ *
+ * Normal driving clears it easily: even the slow acceleration ramp
+ * covers ~11 units in the first 1.6 s, and a tight turn at the
+ * minimum desired speed (8) nets ~7.5 units of displacement.
+ * Creeping/grinding nets under 6.4 units (4 units/s) and is stuck.
+ *
+ * @returns {'wait'|'ok'|'stuck'}
+ */
+export function progressVerdict(windowTime, netDist, pathDist) {
+  if (windowTime >= 1.0 && netDist < 1.2 && pathDist < 2.5) return 'stuck';
+  if (windowTime < 1.6) return 'wait';
+  return netDist < 6.4 ? 'stuck' : 'ok';
 }

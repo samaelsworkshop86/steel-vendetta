@@ -34,7 +34,7 @@
 //     so it doesn't dither). Wedge recovery below stays untouched as
 //     the last-resort backstop — avoidance should make it rare.
 import { pointBlocked, driveBlocked, wrapAngle, clamp, BOUNDS, BOXES } from './world.js';
-import { desiredSpeed, AI_ACCEL_RATE } from './speedBrain.js';
+import { desiredSpeed, progressVerdict, AI_ACCEL_RATE } from './speedBrain.js';
 
 /**
  * Segment (x1,z1)->(x2,z2) vs one box collider expanded by margin m, in
@@ -116,6 +116,9 @@ export class AIDriver {
     this.anchorZ = 0;
     this.anchorInit = false;
     this.progT = 0; // time since the progress anchor was set
+    this.lastX = 0;
+    this.lastZ = 0; // previous position, for path-length tracking
+    this.pathDist = 0; // distance actually travelled in the window
     this.wedgeCount = 0; // consecutive wedges near one spot (escalation)
     this.lastWedgeX = null;
     this.lastWedgeZ = null;
@@ -452,6 +455,9 @@ export class AIDriver {
   _resetAnchor() {
     this.anchorX = this.v.pos.x;
     this.anchorZ = this.v.pos.z;
+    this.lastX = this.v.pos.x;
+    this.lastZ = this.v.pos.z;
+    this.pathDist = 0;
     this.anchorInit = true;
     this.progT = 0;
   }
@@ -508,11 +514,18 @@ export class AIDriver {
   }
 
   // Wedge detection + recovery state machine. Detection is by POSITION
-  // progress: if the car fails to displace 3 units within 1.6 s — or is
-  // effectively stationary (< 1.2 units) for 1.0 s — it is wedged, no
-  // matter what its wheel speed says.
+  // progress over a fixed window (speedBrain.progressVerdict): if the
+  // car nets under 6.4 units of displacement in 1.6 s — creeping or
+  // grinding along a face counts, it no longer resets the timer by
+  // displacing 3 units — or is effectively stationary for 1.0 s, it
+  // is wedged, no matter what its wheel speed says.
   _updateRecovery(dt) {
     const v = this.v;
+    if (this.anchorInit) {
+      this.pathDist += Math.hypot(v.pos.x - this.lastX, v.pos.z - this.lastZ);
+    }
+    this.lastX = v.pos.x;
+    this.lastZ = v.pos.z;
     if (this.wedgeCount > 0 && this.time - this.lastWedgeT > 25) {
       this.wedgeCount = 0;
       this.lastWedgeX = null;
@@ -566,13 +579,12 @@ export class AIDriver {
     }
     if (!this.anchorInit) this._resetAnchor();
     const adist = Math.hypot(v.pos.x - this.anchorX, v.pos.z - this.anchorZ);
-    if (adist >= 3) {
-      this._resetAnchor();
-      return;
-    }
     this.progT += dt;
-    if ((this.progT >= 1.0 && adist < 1.2) || this.progT >= 1.6) {
+    const verdict = progressVerdict(this.progT, adist, this.pathDist);
+    if (verdict === 'stuck') {
       this._startRecovery();
+    } else if (verdict === 'ok') {
+      this._resetAnchor();
     }
   }
 
