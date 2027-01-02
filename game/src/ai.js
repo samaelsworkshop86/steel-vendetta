@@ -219,7 +219,8 @@ export class AIDriver {
       const distP = Math.hypot(t.x - v.pos.x, t.z - v.pos.z);
       const stillNeeded = t.kind === 'health' ? v.hp < 1900 : v.secondary.shots < 2;
       const fightInstead = (t.kind === 'orb' && !orbHuntAllowed(distE, distP)) ||
-        (stallBreaker(this.time - this.lastDamageT) && v.hp >= 500);
+        (stallBreaker(this.time - this.lastDamageT) && v.hp >= 500) ||
+        (t.kind === 'health' && this.time < this.healthCooldownUntil && v.hp >= 500);
       if (stillThere && stillNeeded && !fightInstead && this.time < this.pickupUntil) {
         this.mode = t.kind; this.tx = t.x; this.tz = t.z; return;
       }
@@ -233,7 +234,7 @@ export class AIDriver {
     // a hurt car also detours when health is the closer, better play
     // instead of only noticing health when nearly dead.
     const stalled = stallBreaker(this.time - this.lastDamageT);
-    if (v.hp < 1600 && !(stalled && v.hp >= 500) && !(this.time < this.healthCooldownUntil && v.hp >= 500)) {
+    if (v.hp < 1400 && !(stalled && v.hp >= 500) && !(this.time < this.healthCooldownUntil && v.hp >= 500)) {
       const h = this._nearest(points, 'health');
       if (h) {
         const distH = Math.hypot(h.x - v.pos.x, h.z - v.pos.z);
@@ -698,8 +699,10 @@ export class AIDriver {
     if (this.prevHp != null) {
       if (this.v.hp < this.prevHp || this.e.hp < this.prevEnemyHp) this.lastDamageT = this.time;
       if (this.v.hp > this.prevHp + 50) {
-        this.lastDamageT = this.time;
-        this.healthCooldownUntil = this.time + 18;
+        // A heal is NOT action for the stall timer (visual test:
+        // heal reset + travel = 25-35s separations). It starts a
+        // longer re-hunt cooldown instead.
+        this.healthCooldownUntil = this.time + 30;
       }
     }
     this.prevHp = this.v.hp;

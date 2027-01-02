@@ -184,7 +184,7 @@ export function mgAngleTolerance(distEnemy) {
 export function healthHuntWanted(hp, distHealth, distEnemy) {
   if (hp < 700) return true; // critical: any range
   if (hp < 1300) return distHealth < 60 && distHealth < distEnemy * 1.25;
-  if (hp < 1600) return distEnemy > 50 && distHealth < 45; // top up while separated
+  if (hp < 1400) return distEnemy > 50 && distHealth < 45; // top up while separated
   return false;
 }
 export function orbHuntWanted(shots, distOrb, distEnemy) {
@@ -199,5 +199,5 @@ export function orbHuntWanted(shots, distOrb, distEnemy) {
  * while, pickup detours stop and the cars hunt each other down.
  */
 export function stallBreaker(noDamageSec) {
-  return noDamageSec > 12;
+  return noDamageSec > 8;
 }
