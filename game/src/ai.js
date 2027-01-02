@@ -34,7 +34,7 @@
 //     so it doesn't dither). Wedge recovery below stays untouched as
 //     the last-resort backstop — avoidance should make it rare.
 import { pointBlocked, driveBlocked, wrapAngle, clamp, BOUNDS, BOXES } from './world.js';
-import { desiredSpeed, progressVerdict, AI_ACCEL_RATE } from './speedBrain.js';
+import { desiredSpeed, progressVerdict, waypointCost, AI_ACCEL_RATE } from './speedBrain.js';
 
 /**
  * Segment (x1,z1)->(x2,z2) vs one box collider expanded by margin m, in
@@ -128,6 +128,9 @@ export class AIDriver {
     this.navX = 0;
     this.navZ = 0;
     this.navBox = null; // collider object the current waypoint rounds
+    this.navCommitUntil = -1; // AI-clock time the waypoint is committed to
+    this.navDirX = 0;
+    this.navDirZ = 0; // waypoint -> target direction, for passed checks
     this.avoidSide = 1; // last clearer side for centre blocks (+1 right, -1 left)
     this.hitTimes = []; // AI-clock times of recent hard obstacle hits
     this.lastHitSeen = -9; // last vehicle.lastWallHit value accounted for
@@ -150,6 +153,7 @@ export class AIDriver {
     this.lastWedgeT = -99;
     this.navActive = false;
     this.navBox = null;
+    this.navCommitUntil = -1;
     this.hitTimes.length = 0;
     this.lastHitSeen = -9;
   }
@@ -189,11 +193,11 @@ export class AIDriver {
     // Health: critical HP goes for health at any range (as before);
     // a hurt car also detours when health is the closer, better play
     // instead of only noticing health when nearly dead.
-    if (v.hp < 650) {
+    if (v.hp < 1300) { // 65% of MAX_HP 2000
       const h = this._nearest(points, 'health');
       if (h) {
         const distH = Math.hypot(h.x - v.pos.x, h.z - v.pos.z);
-        if (v.hp < 320 || (distH < 38 && distH < distE)) {
+        if (v.hp < 640 || (distH < 38 && distH < distE)) { // critical: 32% of MAX_HP
           this.mode = 'health'; this.tx = h.x; this.tz = h.z; return;
         }
       }
@@ -275,13 +279,22 @@ export class AIDriver {
   //  3. BLOCKED AHEAD: the first box the target segment enters.
   _updateDetour() {
     const v = this.v;
+    // Recovery owns the car; a waypoint chosen before/during a wedge
+    // is stale afterwards and was one route back into the same wall.
+    // Clear it so the first replan after escape routes fresh.
+    if (this.recState !== 0) { this.navActive = false; this.navBox = null; return; }
     const dx = this.tx - v.pos.x;
     const dz = this.tz - v.pos.z;
-    if (dx * dx + dz * dz < 13 * 13) { this.navActive = false; this.navBox = null; return; }
-    const m = v.halfW + 1.05;
+    // Close targets used to skip route-around entirely, so an enemy
+    // or pickup just behind a container meant driving straight into
+    // the wall, reversing, and repeating (Aaron, Jan 2). Route
+    // around at any range; use a tighter margin up close so ordinary
+    // close combat near a corner does not trigger needless detours.
+    const distT = Math.hypot(dx, dz);
+    const m = v.halfW + (distT < 13 ? 0.25 : 1.05);
     if (this.navActive) {
       const nd = Math.hypot(this.navX - v.pos.x, this.navZ - v.pos.z);
-      if (nd >= 5) {
+      if (nd >= 3.2) {
         let pathBlocked = false;
         for (const c of BOXES) {
           if (!this._vertHit(c)) continue;
@@ -293,7 +306,11 @@ export class AIDriver {
             if (!this._vertHit(c)) continue;
             if (segBoxEntry(v.pos.x, v.pos.z, this.tx, this.tz, c, m)) { directBlocked = true; break; }
           }
-          if (directBlocked) return; // keep the current waypoint
+          // Keep the waypoint while the direct line is blocked, and
+          // for a short commitment window even if it momentarily
+          // clears (moving enemy): dropping and re-picking a corner
+          // on alternate replans is the back-and-forth wall loop.
+          if (directBlocked || this.time < this.navCommitUntil) return;
         }
       }
     }
@@ -351,13 +368,21 @@ export class AIDriver {
     // the corner line — light clips on the thin barrier and the
     // barrel cluster just past the staged container. The extra
     // standoff starts the turn early enough for the nose to clear.
+    // Corner candidates at two standoffs: if the near corner sits
+    // inside a neighbouring obstacle in dense clutter, the wider
+    // corner may still be clear instead of giving up on routing
+    // entirely and steering straight into the wall.
     const cands = [];
     if (hit.axis === 0) {
-      const lx = hit.sign * (hit.hx + 2.2);
-      cands.push([lx, -hit.hz], [lx, hit.hz]);
+      for (const out of [2.2, 5.0]) {
+        const lx = hit.sign * (hit.hx + out);
+        cands.push([lx, -hit.hz], [lx, hit.hz]);
+      }
     } else {
-      const lz = hit.sign * (hit.hz + 2.2);
-      cands.push([-hit.hx, lz], [hit.hx, lz]);
+      for (const out of [2.2, 5.0]) {
+        const lz = hit.sign * (hit.hz + out);
+        cands.push([-hit.hx, lz], [hit.hx, lz]);
+      }
     }
     let best = null;
     let bestCost = Infinity;
@@ -373,7 +398,12 @@ export class AIDriver {
       wx += blocker.center.x;
       wz += blocker.center.z;
       if (!this._cornerClear(wx, wz, blocker)) continue;
-      const cost = Math.hypot(wx - v.pos.x, wz - v.pos.z) + Math.hypot(this.tx - wx, this.tz - wz);
+      const headingDiff = wrapAngle(Math.atan2(wx - v.pos.x, wz - v.pos.z) - v.heading);
+      const cost = waypointCost(
+        Math.hypot(wx - v.pos.x, wz - v.pos.z),
+        Math.hypot(this.tx - wx, this.tz - wz),
+        headingDiff,
+      );
       if (cost < bestCost) { bestCost = cost; best = [wx, wz]; }
     }
     if (!best) { this.navActive = false; this.navBox = null; return; }
@@ -381,6 +411,12 @@ export class AIDriver {
     this.navBox = blocker;
     this.navX = best[0];
     this.navZ = best[1];
+    this.navCommitUntil = this.time + 1.4;
+    const ndx = this.tx - best[0];
+    const ndz = this.tz - best[1];
+    const ndl = Math.hypot(ndx, ndz) || 1;
+    this.navDirX = ndx / ndl;
+    this.navDirZ = ndz / ndl;
   }
 
   // Round 15 whiskers: SEGMENT probes from the car's nose along the
@@ -614,9 +650,14 @@ export class AIDriver {
     } else if (this.recState === 0 && this.navActive) {
       // Round 15: route-around waypoint overrides the hunt target
       // until the car reaches it; the next replan then re-checks
-      // whether the direct line has cleared.
+      // whether the direct line has cleared. Clearing at 5 units
+      // cut the corner back into the box (back-and-forth wall loop,
+      // Aaron Jan 2): hold the waypoint until the car is within
+      // 3.2 units or has actually passed it along the route.
       const nd = Math.hypot(this.navX - v.pos.x, this.navZ - v.pos.z);
-      if (nd < 5) {
+      const passed = (this.navX - v.pos.x) * this.navDirX +
+        (this.navZ - v.pos.z) * this.navDirZ < 0;
+      if (nd < 3.2 || (passed && nd < 7)) {
         this.navActive = false;
         this.navBox = null;
       } else {

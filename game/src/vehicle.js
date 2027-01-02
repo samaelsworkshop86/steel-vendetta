@@ -4,7 +4,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { surfaceYAt, collideVehicle, clamp } from './world.js';
 import { TOP_SPEED, AI_BRAKE_RATE, managedSpeed } from './speedBrain.js';
 
-export const MAX_HP = 1000;
+export const MAX_HP = 2000; // Aaron, Jan 2 2027: raised from 1000 so battles last longer
 const MAX_SPEED = TOP_SPEED;
 const REVERSE_SPEED = 11;
 // Round 14: fixed FORWARD landing range for lobbed weapons (napalm

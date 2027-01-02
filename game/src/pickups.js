@@ -6,7 +6,7 @@
 // that weapon as the vehicle's secondary (vehicle.giveSecondary:
 // 2 shots, max 2 held; a different held type is replaced — see
 // FIX_NOTES). Health points host the bundle's health pickup and heal
-// +300, unchanged. Respawn ~25 s, collection radius unchanged.
+// +600, scaled with MAX_HP 2000. Respawn ~25 s, collection radius unchanged.
 import { PICKUP_ORB_SPAWN_POINTS, HEALTH_PICKUP_POINTS } from '../lib/arena/arena1.js';
 import { createPickup as createStandard } from '../lib/pickups/standardMissile.js';
 import { createPickup as createHoming } from '../lib/pickups/homingMissile.js';
@@ -16,7 +16,7 @@ import { createPickup as createMine } from '../lib/pickups/mine.js';
 import { createPickup as createHealth } from '../lib/pickups/health.js';
 
 const RESPAWN_S = 25;
-export const HEAL_AMOUNT = 300;
+export const HEAL_AMOUNT = 600; // scaled with MAX_HP 2000 (was +300 at 1000 HP)
 
 const CREATORS = {
   standard: createStandard,

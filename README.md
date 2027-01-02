@@ -27,7 +27,7 @@ pickups/
   src/pickups/        Typed pickup system (Round 19)
     types.ts          Pickup type definitions and ammo grants
     index.ts          Pickup registry / shared behaviour
-    health.ts         Health pickup (+300 health)
+    health.ts         Health pickup (+600 health)
     inventory.ts      Pickup inventory, consumption, and respawn
     manager.ts        Pickup spawning and lifecycle
     respawn.ts        Respawn timing (25 seconds)
@@ -55,7 +55,7 @@ Note: the playable engine lives under `game/` in this repository; `maps/` and `v
 - REVERSE: bottom-right, below SECONDARY; hold it to reverse.
 - SECONDARY: bottom-right, above REVERSE.
 - SPECIAL: bottom-right, above SECONDARY — the three weapon buttons arc up the right edge in the order REVERSE → SECONDARY → SPECIAL.
-- Health: top-left (vehicle name and health bar, out of 1000).
+- Health: top-left (vehicle name and health bar, out of 2000).
 - Minimap: top-right (vehicles and pickups as coloured dots).
 - FPS: top-center.
 - TAKE OVER / RELEASE and RESTART: top-left, under the health bar.
@@ -71,9 +71,9 @@ All pickups share one pulsing halo (`game/lib/pickups/halo.js` / `pickups/src/pi
 | Power missile | Dark missile with a purple glow, "POWER MISSILE" label | Fires a high-damage power missile | 2 | ~25 s |
 | Mine | Grey spiked mine, "MINE" label | Drops / deploys a mine | 2 | ~25 s |
 | Napalm | Orange/red canister, "NAPALM" label | Fires a napalm round; splash and ground burn on impact | 2 | ~25 s |
-| Health | Green cross / green halo (#39FF4A), "HEALTH" label | Restores health immediately on pickup | 1 use (+300 health) | ~25 s |
+| Health | Green cross / green halo (#39FF4A), "HEALTH" label | Restores health immediately on pickup | 1 use (+600 health) | ~25 s |
 
-Pickup types and ammo grants are defined in `pickups/src/pickups/types.ts` (`STANDARD_MISSILE_AMMO = 5`, `HOMING_MISSILE_AMMO = 3`, `POWER_MISSILE_AMMO = 2`, `MINE_AMMO = 2`, `NAPALM_AMMO = 2`, `HEALTH_HEAL_AMOUNT = 300`). Do not change these locked values without a new round sign-off.
+Pickup types and ammo grants are defined in `pickups/src/pickups/types.ts` (`STANDARD_MISSILE_AMMO = 5`, `HOMING_MISSILE_AMMO = 3`, `POWER_MISSILE_AMMO = 2`, `MINE_AMMO = 2`, `NAPALM_AMMO = 2`, `HEALTH_HEAL_AMOUNT = 300` in the Studio pickup sources; the playable engine heals +600 with MAX_HP 2000 (Aaron, Jan 2 2027)). Do not change these locked values without a new round sign-off.
 
 ## Current scope and known limitations
 

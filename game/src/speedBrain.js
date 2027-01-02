@@ -140,3 +140,15 @@ export function progressVerdict(windowTime, netDist, pathDist) {
   if (windowTime < 1.6) return 'wait';
   return netDist < 6.4 ? 'stuck' : 'ok';
 }
+
+/**
+ * Route-around waypoint cost. Distance alone can pick the corner
+ * BEHIND the car when it is marginally shorter on paper, which is
+ * one way the AI ended up driving back and forth into walls: reverse
+ * out, re-aim at a corner behind/through the obstacle, hit it again.
+ * Penalise the heading change needed to reach the waypoint so the
+ * car keeps flowing around the side it is already committed to.
+ */
+export function waypointCost(distCar, distTarget, headingDiff) {
+  return distCar + distTarget + Math.abs(headingDiff) * 9;
+}
