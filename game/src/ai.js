@@ -34,7 +34,7 @@
 //     so it doesn't dither). Wedge recovery below stays untouched as
 //     the last-resort backstop — avoidance should make it rare.
 import { pointBlocked, driveBlocked, wrapAngle, clamp, BOUNDS, BOXES } from './world.js';
-import { desiredSpeed, progressVerdict, waypointCost, orbHuntAllowed, mgAngleTolerance, healthHuntWanted, orbHuntWanted, AI_ACCEL_RATE } from './speedBrain.js';
+import { desiredSpeed, progressVerdict, waypointCost, orbHuntAllowed, mgAngleTolerance, healthHuntWanted, orbHuntWanted, stallBreaker, AI_ACCEL_RATE } from './speedBrain.js';
 
 /**
  * Segment (x1,z1)->(x2,z2) vs one box collider expanded by margin m, in
@@ -103,6 +103,10 @@ export class AIDriver {
     this.pickupTarget = null; // committed pickup {x,z,kind} or null
     this.pickupUntil = -1; // AI-clock commitment deadline
     this.pickupBlacklist = []; // {x,z,kind,until} timed-out pickups
+    this.lastDamageT = 0; // AI clock of last hp change either car
+    this.prevHp = null;
+    this.prevEnemyHp = null;
+    this.healthCooldownUntil = -1; // no health re-hunt after a heal
     this.reverseUntil = -1;
     this.stuckT = 0;
     this.secCd = 1 + Math.random();
@@ -145,6 +149,10 @@ export class AIDriver {
     this.pickupTarget = null;
     this.pickupUntil = -1;
     this.pickupBlacklist.length = 0;
+    this.lastDamageT = 0;
+    this.prevHp = null;
+    this.prevEnemyHp = null;
+    this.healthCooldownUntil = -1;
     this.stuckT = 0;
     this.reverseUntil = -1;
     this.secPulse = 0;
@@ -210,7 +218,8 @@ export class AIDriver {
         (q.y == null || Math.abs(q.y - v.pos.y) <= 3.0));
       const distP = Math.hypot(t.x - v.pos.x, t.z - v.pos.z);
       const stillNeeded = t.kind === 'health' ? v.hp < 1900 : v.secondary.shots < 2;
-      const fightInstead = t.kind === 'orb' && !orbHuntAllowed(distE, distP);
+      const fightInstead = (t.kind === 'orb' && !orbHuntAllowed(distE, distP)) ||
+        (stallBreaker(this.time - this.lastDamageT) && v.hp >= 500);
       if (stillThere && stillNeeded && !fightInstead && this.time < this.pickupUntil) {
         this.mode = t.kind; this.tx = t.x; this.tz = t.z; return;
       }
@@ -223,7 +232,8 @@ export class AIDriver {
     // Health: critical HP goes for health at any range (as before);
     // a hurt car also detours when health is the closer, better play
     // instead of only noticing health when nearly dead.
-    if (v.hp < 1600) {
+    const stalled = stallBreaker(this.time - this.lastDamageT);
+    if (v.hp < 1600 && !(stalled && v.hp >= 500) && !(this.time < this.healthCooldownUntil && v.hp >= 500)) {
       const h = this._nearest(points, 'health');
       if (h) {
         const distH = Math.hypot(h.x - v.pos.x, h.z - v.pos.z);
@@ -237,7 +247,7 @@ export class AIDriver {
     // Weapon orbs: empty secondary hunts one (as before); a car down
     // to its last shot tops up when an orb is close and the enemy is
     // not already on top of it.
-    if (v.secondary.shots <= 1) {
+    if (v.secondary.shots <= 1 && !stalled) {
       const o = this._nearest(points, 'orb');
       if (o) {
         const distO = Math.hypot(o.x - v.pos.x, o.z - v.pos.z);
@@ -683,6 +693,17 @@ export class AIDriver {
       return;
     }
     this.time += dt;
+    // Anti-stall bookkeeping: any hp change (damage or heal) counts
+    // as action; a heal starts a health re-hunt cooldown.
+    if (this.prevHp != null) {
+      if (this.v.hp < this.prevHp || this.e.hp < this.prevEnemyHp) this.lastDamageT = this.time;
+      if (this.v.hp > this.prevHp + 50) {
+        this.lastDamageT = this.time;
+        this.healthCooldownUntil = this.time + 18;
+      }
+    }
+    this.prevHp = this.v.hp;
+    this.prevEnemyHp = this.e.hp;
     this.thinkCd -= dt;
     if (this.thinkCd <= 0) {
       this.thinkCd = 0.15;

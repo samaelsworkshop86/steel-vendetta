@@ -192,3 +192,12 @@ export function orbHuntWanted(shots, distOrb, distEnemy) {
   if (shots === 1) return distOrb < 32 && distEnemy > 22;
   return false;
 }
+
+/**
+ * Anti-stall (Aaron, Jan 2 2027): battles dragged to 5-9 minutes via
+ * separation + repeated healing. If no damage has happened for a
+ * while, pickup detours stop and the cars hunt each other down.
+ */
+export function stallBreaker(noDamageSec) {
+  return noDamageSec > 12;
+}
