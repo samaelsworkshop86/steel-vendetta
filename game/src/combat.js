@@ -437,39 +437,38 @@ export class Combat {
     this.scorchCore.material = scorchCoreMat;
     this.scorchCore.rotation.x = Math.PI / 2;
     this.scorchCore.setEnabled(false);
-    // Smoking, flaming leftover: continuous fire + smoke rising from
-    // the wreck core until restart (Aaron, Jan 2 2027).
-    const mkPs = (name, capacity) => {
-      const ps = new ParticleSystem(name, capacity, this.scene);
-      ps.particleTexture = this.sprite;
-      ps.emitter = new Vector3(0, -100, 0);
-      ps.blendMode = ParticleSystem.BLENDMODE_STANDARD;
-      return ps;
-    };
-    this.wreckFire = mkPs('wreck-fire', 90);
-    this.wreckFire.minEmitBox = new Vector3(-1.2, 0, -1.6);
-    this.wreckFire.maxEmitBox = new Vector3(1.2, 0.5, 1.6);
-    this.wreckFire.color1 = new Color4(1, 0.75, 0.25, 0.95);
-    this.wreckFire.color2 = new Color4(1, 0.42, 0.08, 0.9);
-    this.wreckFire.colorDead = new Color4(0.4, 0.05, 0, 0);
-    this.wreckFire.minSize = 1.0; this.wreckFire.maxSize = 2.4;
-    this.wreckFire.minLifeTime = 0.35; this.wreckFire.maxLifeTime = 0.85;
-    this.wreckFire.direction1 = new Vector3(-0.25, 1.6, -0.25);
-    this.wreckFire.direction2 = new Vector3(0.25, 2.8, 0.25);
-    this.wreckFire.minEmitPower = 0.8; this.wreckFire.maxEmitPower = 1.8;
-    this.wreckFire.gravity = new Vector3(0, 1.2, 0);
-    this.wreckSmoke = mkPs('wreck-smoke', 110);
-    this.wreckSmoke.minEmitBox = new Vector3(-1.0, 0.3, -1.4);
-    this.wreckSmoke.maxEmitBox = new Vector3(1.0, 0.9, 1.4);
-    this.wreckSmoke.color1 = new Color4(0.13, 0.13, 0.13, 0.75);
-    this.wreckSmoke.color2 = new Color4(0.08, 0.08, 0.08, 0.5);
-    this.wreckSmoke.colorDead = new Color4(0.06, 0.06, 0.06, 0);
-    this.wreckSmoke.minSize = 2.0; this.wreckSmoke.maxSize = 4.2;
-    this.wreckSmoke.minLifeTime = 1.6; this.wreckSmoke.maxLifeTime = 3.2;
-    this.wreckSmoke.direction1 = new Vector3(-0.3, 1.2, -0.3);
-    this.wreckSmoke.direction2 = new Vector3(0.3, 2.2, 0.3);
-    this.wreckSmoke.minEmitPower = 0.8; this.wreckSmoke.maxEmitPower = 1.6;
-    this.wreckSmoke.gravity = new Vector3(0, 1.4, 0);
+    // Smoking, flaming leftover: animated flame tongues + rising
+    // smoke puffs over the wreck core until restart (Aaron, Jan 2
+    // 2027). Meshes driven by updateWreckDebris, not particle
+    // systems: the PS version did not visibly render while the game
+    // was stopped (visual test), meshes animate in both states.
+    this.wreckFlames = [];
+    const flameCols = [new Color3(1, 0.45, 0.05), new Color3(1, 0.65, 0.12), new Color3(1, 0.85, 0.3)];
+    for (let i = 0; i < 8; i++) {
+      const mat = new StandardMaterial('wreck-flame-mat', this.scene);
+      mat.emissiveColor = flameCols[i % 3];
+      mat.diffuseColor = Color3.Black();
+      mat.alpha = 0.82;
+      mat.disableLighting = true;
+      const m = CreateSphere('wreckFlame', { diameter: 1, segments: 10 }, this.scene);
+      m.material = mat;
+      m.setEnabled(false);
+      this.wreckFlames.push({ mesh: m, phase: i * 1.37, ox: 0, oz: 0 });
+    }
+    this.wreckSmokePuffs = [];
+    for (let i = 0; i < 9; i++) {
+      const mat = new StandardMaterial('wreck-smoke-mat', this.scene);
+      mat.diffuseColor = new Color3(0.12, 0.12, 0.12);
+      mat.alpha = 0.4;
+      mat.disableLighting = true;
+      const m = CreateSphere('wreckSmoke', { diameter: 1, segments: 10 }, this.scene);
+      m.material = mat;
+      m.setEnabled(false);
+      this.wreckSmokePuffs.push({ mesh: m, phase: i / 9, ox: 0, oz: 0 });
+    }
+    this.wreckBurning = false;
+    this.wreckBurnT = 0;
+    this.wreckBurnPos = new Vector3();
   }
 
   /**
@@ -531,15 +530,20 @@ export class Combat {
     this.scorchCore.position.set(pos.x, gy + 0.07, pos.z);
     this.scorchCore.setEnabled(true);
     // Smoking, flaming leftover until restart.
-    const q = [1, 0.6, 0.35][this.quality];
-    this.wreckFire.stop(); this.wreckFire.reset();
-    this.wreckFire.emitter = new Vector3(pos.x, gy + 0.45, pos.z);
-    this.wreckFire.emitRate = Math.round(48 * q);
-    this.wreckFire.start();
-    this.wreckSmoke.stop(); this.wreckSmoke.reset();
-    this.wreckSmoke.emitter = new Vector3(pos.x, gy + 0.8, pos.z);
-    this.wreckSmoke.emitRate = Math.round(26 * q);
-    this.wreckSmoke.start();
+    this.wreckBurning = true;
+    this.wreckBurnT = 0;
+    this.wreckBurnPos.set(pos.x, gy, pos.z);
+    this.wreckFlames.forEach((f, i) => {
+      const along = (i / (this.wreckFlames.length - 1) - 0.5) * 3.2;
+      f.ox = Math.sin(heading) * along + (Math.random() - 0.5) * 0.9;
+      f.oz = Math.cos(heading) * along + (Math.random() - 0.5) * 0.9;
+      f.mesh.setEnabled(true);
+    });
+    this.wreckSmokePuffs.forEach((puff) => {
+      puff.ox = (Math.random() - 0.5) * 1.6;
+      puff.oz = (Math.random() - 0.5) * 1.6;
+      puff.mesh.setEnabled(true);
+    });
   }
 
   /** Explosion flash fade; visual only, safe while game is stopped.
@@ -560,6 +564,29 @@ export class Combat {
   /** Ballistic debris flight; visual only, safe while game is stopped. */
   updateWreckDebris(dt) {
     const GRAV = 22;
+    if (this.wreckBurning) {
+      this.wreckBurnT += dt;
+      const t = this.wreckBurnT;
+      const base = this.wreckBurnPos;
+      for (const f of this.wreckFlames) {
+        const flick = 0.85 + 0.38 * Math.sin(t * 11 + f.phase) + 0.14 * Math.sin(t * 23 + f.phase * 2);
+        f.mesh.position.set(
+          base.x + f.ox + Math.sin(t * 7 + f.phase) * 0.12,
+          base.y + 0.85 * flick,
+          base.z + f.oz + Math.cos(t * 6 + f.phase) * 0.12);
+        f.mesh.scaling.set(0.62, 1.5 * flick, 0.62);
+      }
+      for (const puff of this.wreckSmokePuffs) {
+        const cycle = (t / 3.6 + puff.phase) % 1;
+        puff.mesh.position.set(
+          base.x + puff.ox + cycle * 1.1,
+          base.y + 1.1 + cycle * 5.2,
+          base.z + puff.oz + cycle * 0.5);
+        const sc = 1.1 + cycle * 2.6;
+        puff.mesh.scaling.set(sc, sc * 0.82, sc);
+        puff.mesh.material.alpha = 0.42 * (1 - cycle);
+      }
+    }
     for (const chunk of this.wreckDebris) {
       if (!chunk.flying) continue;
       const m = chunk.mesh;
@@ -780,6 +807,14 @@ export class Combat {
 
   sparks(pos) { this._burst(pos, false); }
 
+  /** Winner declared: hide in-flight projectiles/mines/burn zones so
+   *  nothing hangs frozen mid-air while the game is stopped. */
+  freezeProjectiles() {
+    for (const p of this.projectiles) { p.active = false; p.homing = null; if (p.mesh) p.mesh.isVisible = false; }
+    for (const m of this.mines) { m.active = false; m.owner = null; m.root.setEnabled(false); }
+    for (const z of this.zones) { z.active = false; z.mesh.isVisible = false; z.ps.stop(); }
+  }
+
   clear() {
     // Round 19: a restart removes every deployed mine.
     for (const m of this.mines) { m.active = false; m.owner = null; m.root.setEnabled(false); }
@@ -788,8 +823,9 @@ export class Combat {
     for (const d of this.wreckDebris) { d.flying = false; d.mesh.setEnabled(false); }
     if (this.scorch) this.scorch.setEnabled(false);
     if (this.scorchCore) this.scorchCore.setEnabled(false);
-    if (this.wreckFire) { this.wreckFire.stop(); this.wreckFire.reset(); }
-    if (this.wreckSmoke) { this.wreckSmoke.stop(); this.wreckSmoke.reset(); }
+    this.wreckBurning = false;
+    if (this.wreckFlames) for (const f of this.wreckFlames) f.mesh.setEnabled(false);
+    if (this.wreckSmokePuffs) for (const puff of this.wreckSmokePuffs) puff.mesh.setEnabled(false);
     for (const s of this.deathFx) {
       s.t = 0;
       s.fire.stop(); s.fire.reset();

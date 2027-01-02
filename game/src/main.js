@@ -169,6 +169,7 @@ function boot() {
       G.overT = 0;
       setTakeover(false);
       document.getElementById('btnTakeover').style.display = 'none';
+      G.combat.freezeProjectiles();
       document.getElementById('btnRestart').classList.add('winner');
       hud.showBanner('🏆 WINNER: ' + dead.enemy.name);
     }
