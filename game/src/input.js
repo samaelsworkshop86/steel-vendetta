@@ -58,6 +58,10 @@ export class PlayerInput {
     const inp = vehicle.input;
     inp.steer = (this.right ? 1 : 0) - (this.left ? 1 : 0);
     inp.reverse = this.reverse;
+    // Player takeover is not speed-managed: clear the AI speed-brain
+    // inputs so manual driving keeps its original acceleration.
+    inp.targetSpeed = null;
+    inp.accelRate = null;
     inp.mg = this.mg;
     inp.secondary = this.secPulse > 0;
     inp.special = this.specPulse > 0;

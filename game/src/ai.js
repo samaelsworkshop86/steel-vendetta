@@ -2,6 +2,14 @@
 // reverses out when stuck. Decisions are staggered (replan every ~0.15 s,
 // offset per driver) per the performance guardrails; steering is per-frame.
 //
+// SPEED BRAIN (Jan 2 2027, Aaron / Johnny Five handoff): every frame the
+// driver also produces a DESIRED SPEED (speedBrain.js) from the angle to
+// the target, the target kind and distance, and the whisker avoidance
+// bias. The vehicle accelerates slowly toward it (Aaron: slow ramp to
+// full speed for better control) and brakes firmer when it drops. That
+// replaces full-speed-only driving, whose ~18-unit turning radius at
+// top speed made cars orbit targets and pickups.
+//
 // Stuck recovery is POSITION-progress based (see _updateRecovery): the old
 // speed-based check never fired in a wall grind, because collideCircle
 // pushes the car out without zeroing its speed — a car pinned nose-in on a
@@ -26,6 +34,7 @@
 //     so it doesn't dither). Wedge recovery below stays untouched as
 //     the last-resort backstop — avoidance should make it rare.
 import { pointBlocked, driveBlocked, wrapAngle, clamp, BOUNDS, BOXES } from './world.js';
+import { desiredSpeed, AI_ACCEL_RATE } from './speedBrain.js';
 
 /**
  * Segment (x1,z1)->(x2,z2) vs one box collider expanded by margin m, in
@@ -90,6 +99,7 @@ export class AIDriver {
     this.mode = 'fight';
     this.tx = 0;
     this.tz = 0;
+    this.desiredSpeed = 0; // speed-brain output, for inspection/tests
     this.reverseUntil = -1;
     this.stuckT = 0;
     this.secCd = 1 + Math.random();
@@ -122,6 +132,7 @@ export class AIDriver {
 
   reset() {
     this.mode = 'fight';
+    this.desiredSpeed = 0;
     this.stuckT = 0;
     this.reverseUntil = -1;
     this.secPulse = 0;
@@ -145,6 +156,13 @@ export class AIDriver {
     let bd = Infinity;
     for (const p of points) {
       if (p.kind !== kind) continue;
+      // Level-aware: a pickup on the overpass/platform deck cannot be
+      // collected from the ground underneath it (collection needs
+      // |carY - surfaceY| < 3.4), and chasing its x/z from below is
+      // one of the ways the old AI circled a point it could never
+      // reach. Ramp pickups within 3 units of height stay eligible so
+      // the car can still drive up a ramp to one.
+      if (p.y != null && Math.abs(p.y - this.v.pos.y) > 3.0) continue;
       const dx = p.x - this.v.pos.x;
       const dz = p.z - this.v.pos.z;
       const d = dx * dx + dz * dz;
@@ -165,15 +183,28 @@ export class AIDriver {
       return;
     }
     const distE = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z);
-    if (v.hp < 320) {
+    // Health: critical HP goes for health at any range (as before);
+    // a hurt car also detours when health is the closer, better play
+    // instead of only noticing health when nearly dead.
+    if (v.hp < 650) {
       const h = this._nearest(points, 'health');
-      if (h) { this.mode = 'health'; this.tx = h.x; this.tz = h.z; return; }
+      if (h) {
+        const distH = Math.hypot(h.x - v.pos.x, h.z - v.pos.z);
+        if (v.hp < 320 || (distH < 38 && distH < distE)) {
+          this.mode = 'health'; this.tx = h.x; this.tz = h.z; return;
+        }
+      }
     }
-    if (v.secondary.shots === 0) {
+    // Weapon orbs: empty secondary hunts one (as before); a car down
+    // to its last shot tops up when an orb is close and the enemy is
+    // not already on top of it.
+    if (v.secondary.shots <= 1) {
       const o = this._nearest(points, 'orb');
       if (o) {
         const distO = Math.hypot(o.x - v.pos.x, o.z - v.pos.z);
-        if (distO < distE * 1.15 || distE > 48) {
+        const empty = v.secondary.shots === 0;
+        if ((empty && (distO < distE * 1.15 || distE > 48)) ||
+            (!empty && distO < 20 && distE > 26)) {
           this.mode = 'orb';
           this.tx = o.x;
           this.tz = o.z;
@@ -552,6 +583,8 @@ export class AIDriver {
     const inp = v.input;
     if (!v.alive) {
       inp.steer = 0; inp.reverse = false; inp.mg = false; inp.secondary = false; inp.special = false;
+      inp.targetSpeed = null; inp.accelRate = null;
+      this.desiredSpeed = 0;
       return;
     }
     this.time += dt;
@@ -597,8 +630,10 @@ export class AIDriver {
     // (recState 1) AND while it drives to its escape point (recState
     // 2) — the first staging trace showed whisker bias fighting the
     // escape drive into donuts in clutter.
+    let avoid = 0;
     if (this.recState === 0) {
-      steer = clamp(steer + this._avoidSteer(), -1, 1);
+      avoid = this._avoidSteer();
+      steer = clamp(steer + avoid, -1, 1);
     }
 
     // Reverse control: the recovery state machine owns reversing when it
@@ -617,10 +652,27 @@ export class AIDriver {
       inp.steer = reversing ? clamp(-steer, -1, 1) : steer;
     }
 
-    // Weapons (evaluated against the enemy, not the navigation target).
+    // Weapons geometry (also feeds the speed brain's fight distance).
     const edx = e.pos.x - v.pos.x;
     const edz = e.pos.z - v.pos.z;
     const distE = Math.hypot(edx, edz);
+
+    // Speed brain: desired speed for this frame's situation, with the
+    // slow AI acceleration cap. While reversing out of a wedge the
+    // reverse branch owns the speed; the desired speed is parked at
+    // 0 so the car re-accelerates slowly once it drives forwards
+    // again instead of launching.
+    this.desiredSpeed = reversing ? 0 : desiredSpeed({
+      mode: this.mode,
+      distTarget: distT,
+      angleDiff: diff,
+      avoid,
+      distEnemy: distE,
+      navActive: this.recState === 0 && this.navActive,
+      escaping: this.recState === 2,
+    });
+    inp.targetSpeed = this.desiredSpeed;
+    inp.accelRate = AI_ACCEL_RATE;
     const diffE = wrapAngle(Math.atan2(edx, edz) - v.heading);
     inp.mg = e.alive && distE < 58 && Math.abs(diffE) < 0.16 && !reversing;
     if (e.alive && this.secCd <= 0 && v.secondary.shots > 0) {

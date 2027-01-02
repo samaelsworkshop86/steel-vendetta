@@ -73,11 +73,13 @@ export class Pickups {
     }
   }
 
-  /** Active points for AI / minimap: {x, z, kind:'orb'|'health', type} */
+  /** Active points for AI / minimap: {x, y, z, kind:'orb'|'health', type}
+   *  y is the pickup's surface height so the AI can stay level-aware
+   *  and not chase a deck pickup from the ground underneath it. */
   activePoints() {
     const out = [];
-    for (const o of this.orbs) if (o.active) out.push({ x: o.data.position.x, z: o.data.position.z, kind: 'orb', type: o.type });
-    for (const h of this.healths) if (h.active) out.push({ x: h.data.position.x, z: h.data.position.z, kind: 'health', type: 'health' });
+    for (const o of this.orbs) if (o.active) out.push({ x: o.data.position.x, y: o.data.surfaceY, z: o.data.position.z, kind: 'orb', type: o.type });
+    for (const h of this.healths) if (h.active) out.push({ x: h.data.position.x, y: h.data.surfaceY, z: h.data.position.z, kind: 'health', type: 'health' });
     return out;
   }
 

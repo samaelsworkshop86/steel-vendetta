@@ -2,9 +2,10 @@
 // driving on the arena surfaces, weapon state, and the locked economy rules.
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { surfaceYAt, collideVehicle, clamp } from './world.js';
+import { TOP_SPEED, AI_BRAKE_RATE, managedSpeed } from './speedBrain.js';
 
 export const MAX_HP = 1000;
-const MAX_SPEED = 33;
+const MAX_SPEED = TOP_SPEED;
 const REVERSE_SPEED = 11;
 // Round 14: fixed FORWARD landing range for lobbed weapons (napalm
 // secondary, shell special). Under forward-fire targeting a lob can no
@@ -96,7 +97,14 @@ export class Vehicle {
     this.enemy = null;
     this.onDeath = null;
     this.removed = false;
-    this.input = { steer: 0, reverse: false, mg: false, secondary: false, special: false };
+    // targetSpeed / accelRate are the speed-brain inputs: the AI sets
+    // them every frame (desired speed + slow acceleration cap). Null
+    // means no speed management — player takeover keeps the original
+    // auto-accelerate-to-top-speed behaviour exactly as before.
+    this.input = {
+      steer: 0, reverse: false, mg: false, secondary: false, special: false,
+      targetSpeed: null, accelRate: null,
+    };
     this._prevSecondary = false;
     this._prevSpecial = false;
     this.pending = []; // scheduled shots (legacy queue; no current user)
@@ -373,6 +381,18 @@ export class Vehicle {
     this.steerVis += (steerTarget - this.steerVis) * Math.min(1, dt * 7);
     if (inp.reverse) {
       this.speed += (-REVERSE_SPEED - this.speed) * Math.min(1, dt * 2.6);
+    } else if (inp.targetSpeed != null) {
+      // Speed brain (AI only): accelerate SLOWLY toward the desired
+      // speed at the AI's capped rate, brake firmer when the desired
+      // speed drops for a turn / pickup / obstacle. This replaces the
+      // old full-speed-only AI driving that orbited targets.
+      this.speed = managedSpeed(
+        this.speed,
+        clamp(inp.targetSpeed, 0, MAX_SPEED),
+        dt,
+        inp.accelRate != null ? inp.accelRate : 9,
+        AI_BRAKE_RATE,
+      );
     } else {
       const accel = this.speed < 0 ? 34 : 15 * (1 - (this.speed / MAX_SPEED) * 0.45);
       this.speed += (MAX_SPEED - this.speed) * Math.min(1, (accel / MAX_SPEED) * dt * 3.2);

@@ -74,6 +74,7 @@ function setTakeover(on) {
     if (G.playerControlled) {
       const inp = G.playerControlled.input;
       inp.steer = 0; inp.reverse = false; inp.mg = false; inp.secondary = false; inp.special = false;
+      inp.targetSpeed = null; inp.accelRate = null;
     }
     G.playerControlled = null;
     G.input.releaseAll();
