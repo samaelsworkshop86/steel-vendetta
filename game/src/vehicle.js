@@ -177,7 +177,9 @@ export class Vehicle {
       this.combat.explode(c, 7, 50, attacker || null);
       // Round 13: the death moment gets the BIG explosion, and the
       // body is removed from the arena in the same instant.
-      this.combat.deathExplosion(c);
+      // Jan 2 2027 correction (Aaron): debris is left over where the
+      // vehicle exploded — wreck core, wheels, panels, shards.
+      this.combat.deathExplosion(c, this.heading);
       this.destroy();
       if (this.onDeath) this.onDeath(this);
     }
@@ -186,7 +188,9 @@ export class Vehicle {
   /**
    * Round 13: on death the vehicle is GONE — the whole rig leaves the
    * arena at the moment of the explosion (Aaron: "dead and gone", not
-   * an intact wreck left sitting there). setEnabled(false) drops the
+   * an intact wreck left sitting there). Jan 2 2027: Aaron corrected
+   * the leftover — exploded vehicles DO leave debris behind (spawned
+   * by combat.deathExplosion), just not an intact body. setEnabled(false) drops the
    * entire hierarchy from rendering and shadow maps; reset() above
    * re-enables it for the next match. Nothing keeps interacting with
    * the removed car: collision (main.js ramCheck), combat hit tests,

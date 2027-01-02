@@ -51,6 +51,7 @@ export class Combat {
     this.flashes = [];
     this.deathFx = [];
     this.mines = []; // round 19 deployed-mine pool (built lazily)
+    this.wreckDebris = []; // persistent debris left where a vehicle exploded
     this.quality = 0; // 0 high, 1 med, 2 low
     this._buildPools();
   }
@@ -362,7 +363,7 @@ export class Combat {
    * Replays a pooled slot: fireball + debris burst + rising smoke,
    * plus an extra-large flash from the pooled flash set.
    */
-  deathExplosion(pos) {
+  deathExplosion(pos, heading = 0) {
     let slot = this.deathFx.find((x) => x.t <= 0);
     if (!slot) slot = this.deathFx.reduce((a, b) => (a.t <= b.t ? a : b));
     const q = [1, 0.6, 0.35][this.quality];
@@ -378,6 +379,83 @@ export class Combat {
     play(slot.smoke, 110);
     slot.t = 3.4;
     this._flash(pos, 14);
+    this._spawnWreckDebris(pos, heading);
+  }
+
+  /**
+   * Aaron, Jan 2 2027 (correction): when a vehicle explodes there
+   * must be vehicle debris LEFTOVER — the body still vanishes in the
+   * blast (round 13), but a burnt wreck slab, wheels, panels and
+   * shards stay scattered where it died until the next restart.
+   * Pooled meshes, shown/hidden, never created per death.
+   */
+  _buildWreckDebris() {
+    const mats = [
+      this._mat(new Color3(0.09, 0.09, 0.10)), // charred
+      this._mat(new Color3(0.35, 0.20, 0.12)), // burnt rust
+      this._mat(new Color3(0.23, 0.25, 0.28)), // scorched metal
+      this._mat(new Color3(0.05, 0.05, 0.06)), // tyre
+    ];
+    const add = (mesh, mat) => {
+      mesh.material = mat;
+      mesh.receiveShadows = true;
+      mesh.setEnabled(false);
+      this.wreckDebris.push(mesh);
+      return mesh;
+    };
+    // Burnt hull slab + cabin chunk (the recognisable wreck core)
+    add(CreateBox('wreckHull', { width: 2.0, height: 0.55, depth: 4.0 }, this.scene), mats[0]);
+    add(CreateBox('wreckCabin', { width: 1.7, height: 0.6, depth: 1.9 }, this.scene), mats[2]);
+    add(CreateBox('wreckPanel', { width: 1.6, height: 0.12, depth: 2.2 }, this.scene), mats[1]);
+    add(CreateBox('wreckPanel', { width: 1.2, height: 0.12, depth: 1.6 }, this.scene), mats[0]);
+    // Wheels
+    for (let i = 0; i < 4; i++) {
+      add(CreateCylinder('wreckWheel', { diameter: 0.95, height: 0.45, tessellation: 14 }, this.scene), mats[3]);
+    }
+    // Shards and chunks
+    for (let i = 0; i < 26; i++) {
+      const w = 0.25 + Math.random() * 0.85;
+      add(CreateBox('wreckShard', { width: w, height: 0.14 + Math.random() * 0.4, depth: w * (0.6 + Math.random()) }, this.scene),
+        mats[i % 3]);
+    }
+  }
+
+  _spawnWreckDebris(pos, heading) {
+    if (!this.wreckDebris.length) this._buildWreckDebris();
+    const groundY = (x, z) => surfaceYAt(x, z, pos.y + 2);
+    const place = (mesh, x, z, lift, rx, ry, rz) => {
+      mesh.position.set(x, groundY(x, z) + lift, z);
+      mesh.rotation.set(rx, ry, rz);
+      mesh.setEnabled(true);
+    };
+    const [hull, cabin, panel1, panel2, ...rest] = this.wreckDebris;
+    // Wreck core at the death spot, aligned with the vehicle's heading,
+    // tilted like it was torn apart.
+    place(hull, pos.x, pos.z, 0.3, 0.10, heading + 0.25, 0.16);
+    place(cabin, pos.x + Math.sin(heading + 2.4) * 2.6, pos.z + Math.cos(heading + 2.4) * 2.6, 0.32, -0.2, heading + 1.1, 0.35);
+    place(panel1, pos.x + Math.sin(heading - 1.2) * 3.4, pos.z + Math.cos(heading - 1.2) * 3.4, 0.10, 0.15, heading - 0.7, -0.1);
+    place(panel2, pos.x + Math.sin(heading + 0.6) * 4.6, pos.z + Math.cos(heading + 0.6) * 4.6, 0.10, -0.12, heading + 1.9, 0.2);
+    const wheels = rest.slice(0, 4);
+    const shards = rest.slice(4);
+    wheels.forEach((wheel, i) => {
+      const a = heading + i * 1.7 + Math.random() * 0.8;
+      const r = 2.2 + Math.random() * 4.2;
+      const x = pos.x + Math.sin(a) * r;
+      const z = pos.z + Math.cos(a) * r;
+      if (pointBlocked(x, z, groundY(x, z) + 0.5, 0.5)) { wheel.setEnabled(false); return; }
+      // Lying flat or tipped against the wreck, never upright rolling.
+      place(wheel, x, z, 0.24, Math.PI / 2 + (Math.random() - 0.5) * 0.7, Math.random() * Math.PI, 0);
+    });
+    const shardCount = [26, 18, 12][this.quality];
+    shards.forEach((shard, i) => {
+      if (i >= shardCount) { shard.setEnabled(false); return; }
+      const a = Math.random() * Math.PI * 2;
+      const r = 0.8 + Math.random() * Math.random() * 7.5;
+      const x = pos.x + Math.sin(a) * r;
+      const z = pos.z + Math.cos(a) * r;
+      if (pointBlocked(x, z, groundY(x, z) + 0.4, 0.4)) { shard.setEnabled(false); return; }
+      place(shard, x, z, 0.16, (Math.random() - 0.5) * 0.9, Math.random() * Math.PI, (Math.random() - 0.5) * 0.9);
+    });
   }
 
   /**
@@ -584,6 +662,7 @@ export class Combat {
     for (const m of this.mines) { m.active = false; m.owner = null; m.root.setEnabled(false); }
     for (const p of this.projectiles) { p.active = false; p.homing = null; if (p.mesh) p.mesh.isVisible = false; }
     for (const z of this.zones) { z.active = false; z.mesh.isVisible = false; z.ps.stop(); }
+    for (const d of this.wreckDebris) d.setEnabled(false);
     for (const s of this.deathFx) {
       s.t = 0;
       s.fire.stop(); s.fire.reset();
