@@ -220,6 +220,7 @@ function step(dt) {
       }
     }
     G.combat.updateWreckDebris(dt); // debris finishes flying/settling
+    G.combat.updateFlashes(dt); // death flash fades, not frozen over wreck
     // Combat is frozen too: a stray projectile must not damage or
     // kill the winner after the banner. Explosion particles are
     // Babylon particle systems and finish on render regardless.

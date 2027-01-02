@@ -452,7 +452,7 @@ export class Combat {
     this.wreckFire.color1 = new Color4(1, 0.75, 0.25, 0.95);
     this.wreckFire.color2 = new Color4(1, 0.42, 0.08, 0.9);
     this.wreckFire.colorDead = new Color4(0.4, 0.05, 0, 0);
-    this.wreckFire.minSize = 0.7; this.wreckFire.maxSize = 1.7;
+    this.wreckFire.minSize = 1.0; this.wreckFire.maxSize = 2.4;
     this.wreckFire.minLifeTime = 0.35; this.wreckFire.maxLifeTime = 0.85;
     this.wreckFire.direction1 = new Vector3(-0.25, 1.6, -0.25);
     this.wreckFire.direction2 = new Vector3(0.25, 2.8, 0.25);
@@ -461,10 +461,10 @@ export class Combat {
     this.wreckSmoke = mkPs('wreck-smoke', 110);
     this.wreckSmoke.minEmitBox = new Vector3(-1.0, 0.3, -1.4);
     this.wreckSmoke.maxEmitBox = new Vector3(1.0, 0.9, 1.4);
-    this.wreckSmoke.color1 = new Color4(0.13, 0.13, 0.13, 0.6);
+    this.wreckSmoke.color1 = new Color4(0.13, 0.13, 0.13, 0.75);
     this.wreckSmoke.color2 = new Color4(0.08, 0.08, 0.08, 0.5);
     this.wreckSmoke.colorDead = new Color4(0.06, 0.06, 0.06, 0);
-    this.wreckSmoke.minSize = 1.4; this.wreckSmoke.maxSize = 3.2;
+    this.wreckSmoke.minSize = 2.0; this.wreckSmoke.maxSize = 4.2;
     this.wreckSmoke.minLifeTime = 1.6; this.wreckSmoke.maxLifeTime = 3.2;
     this.wreckSmoke.direction1 = new Vector3(-0.3, 1.2, -0.3);
     this.wreckSmoke.direction2 = new Vector3(0.3, 2.2, 0.3);
@@ -532,12 +532,29 @@ export class Combat {
     this.scorchCore.setEnabled(true);
     // Smoking, flaming leftover until restart.
     const q = [1, 0.6, 0.35][this.quality];
+    this.wreckFire.stop(); this.wreckFire.reset();
     this.wreckFire.emitter = new Vector3(pos.x, gy + 0.45, pos.z);
-    this.wreckFire.emitRate = Math.round(30 * q);
+    this.wreckFire.emitRate = Math.round(48 * q);
     this.wreckFire.start();
+    this.wreckSmoke.stop(); this.wreckSmoke.reset();
     this.wreckSmoke.emitter = new Vector3(pos.x, gy + 0.8, pos.z);
-    this.wreckSmoke.emitRate = Math.round(16 * q);
+    this.wreckSmoke.emitRate = Math.round(26 * q);
     this.wreckSmoke.start();
+  }
+
+  /** Explosion flash fade; visual only, safe while game is stopped.
+   *  Without this in the winner-stop branch the death flash froze as
+   *  a permanent orange disc over the wreck (visual test Jan 2). */
+  updateFlashes(dt) {
+    for (const f of this.flashes) {
+      if (f.t <= 0) continue;
+      f.t -= dt;
+      const k = Math.max(0, f.t / f.dur);
+      const r = f.maxR * (1 - k) + 0.5;
+      f.mesh.scaling.set(r, r, r);
+      f.mesh.material.alpha = 0.85 * k;
+      if (f.t <= 0) f.mesh.isVisible = false;
+    }
   }
 
   /** Ballistic debris flight; visual only, safe while game is stopped. */
@@ -758,15 +775,7 @@ export class Combat {
       if (s.t <= 0) { s.fire.stop(); s.debris.stop(); s.smoke.stop(); }
     }
     // Flashes
-    for (const f of this.flashes) {
-      if (f.t <= 0) continue;
-      f.t -= dt;
-      const k = Math.max(0, f.t / f.dur);
-      const r = f.maxR * (1 - k) + 0.5;
-      f.mesh.scaling.set(r, r, r);
-      f.mesh.material.alpha = 0.85 * k;
-      if (f.t <= 0) f.mesh.isVisible = false;
-    }
+    this.updateFlashes(dt);
   }
 
   sparks(pos) { this._burst(pos, false); }
