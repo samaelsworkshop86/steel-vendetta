@@ -175,3 +175,20 @@ export function mgAngleTolerance(distEnemy) {
   // hemisphere — forward-fire lock holds), tapering with range.
   return Math.min(0.9, Math.max(0.18, 10 / Math.max(distEnemy, 1) + 0.12));
 }
+
+/**
+ * Pickup hunting (Aaron, Jan 2 2027): low health finds health, empty
+ * ammo finds weapon orbs, so they can continue the fight. Wider than
+ * the old gates, still bounded so hunting does not replace fighting.
+ */
+export function healthHuntWanted(hp, distHealth, distEnemy) {
+  if (hp < 700) return true; // critical: any range
+  if (hp < 1300) return distHealth < 60 && distHealth < distEnemy * 1.25;
+  if (hp < 1600) return distEnemy > 50 && distHealth < 45; // top up while separated
+  return false;
+}
+export function orbHuntWanted(shots, distOrb, distEnemy) {
+  if (shots === 0) return distOrb < distEnemy * 1.5 || distEnemy > 40;
+  if (shots === 1) return distOrb < 32 && distEnemy > 22;
+  return false;
+}

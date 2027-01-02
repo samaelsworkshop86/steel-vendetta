@@ -34,7 +34,7 @@
 //     so it doesn't dither). Wedge recovery below stays untouched as
 //     the last-resort backstop — avoidance should make it rare.
 import { pointBlocked, driveBlocked, wrapAngle, clamp, BOUNDS, BOXES } from './world.js';
-import { desiredSpeed, progressVerdict, waypointCost, orbHuntAllowed, mgAngleTolerance, AI_ACCEL_RATE } from './speedBrain.js';
+import { desiredSpeed, progressVerdict, waypointCost, orbHuntAllowed, mgAngleTolerance, healthHuntWanted, orbHuntWanted, AI_ACCEL_RATE } from './speedBrain.js';
 
 /**
  * Segment (x1,z1)->(x2,z2) vs one box collider expanded by margin m, in
@@ -223,11 +223,11 @@ export class AIDriver {
     // Health: critical HP goes for health at any range (as before);
     // a hurt car also detours when health is the closer, better play
     // instead of only noticing health when nearly dead.
-    if (v.hp < 1300) { // 65% of MAX_HP 2000
+    if (v.hp < 1600) {
       const h = this._nearest(points, 'health');
       if (h) {
         const distH = Math.hypot(h.x - v.pos.x, h.z - v.pos.z);
-        if (v.hp < 640 || (distH < 38 && distH < distE)) { // critical: 32% of MAX_HP
+        if (healthHuntWanted(v.hp, distH, distE)) {
           this.pickupTarget = { x: h.x, z: h.z, kind: 'health' };
           this.pickupUntil = this.time + 15;
           this.mode = 'health'; this.tx = h.x; this.tz = h.z; return;
@@ -241,10 +241,8 @@ export class AIDriver {
       const o = this._nearest(points, 'orb');
       if (o) {
         const distO = Math.hypot(o.x - v.pos.x, o.z - v.pos.z);
-        const empty = v.secondary.shots === 0;
         if (orbHuntAllowed(distE, distO) &&
-            ((empty && (distO < distE * 1.15 || distE > 48)) ||
-            (!empty && distO < 20 && distE > 26))) {
+            orbHuntWanted(v.secondary.shots, distO, distE)) {
           this.pickupTarget = { x: o.x, z: o.z, kind: 'orb' };
           this.pickupUntil = this.time + 12;
           this.mode = 'orb';
