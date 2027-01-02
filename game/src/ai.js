@@ -34,7 +34,7 @@
 //     so it doesn't dither). Wedge recovery below stays untouched as
 //     the last-resort backstop — avoidance should make it rare.
 import { pointBlocked, driveBlocked, wrapAngle, clamp, BOUNDS, BOXES } from './world.js';
-import { desiredSpeed, progressVerdict, waypointCost, orbHuntAllowed, mgAngleTolerance, healthHuntWanted, orbHuntWanted, stallBreaker, AI_ACCEL_RATE } from './speedBrain.js';
+import { desiredSpeed, progressVerdict, waypointCost, orbHuntAllowed, mgAngleTolerance, healthHuntWanted, orbHuntWanted, stallBreaker, pickStallWaypoint, AI_ACCEL_RATE } from './speedBrain.js';
 
 /**
  * Segment (x1,z1)->(x2,z2) vs one box collider expanded by margin m, in
@@ -107,6 +107,7 @@ export class AIDriver {
     this.prevHp = null;
     this.prevEnemyHp = null;
     this.healthCooldownUntil = -1; // no health re-hunt after a heal
+    this.stallWp = null; this.stallWpUntil = -1;
     this.reverseUntil = -1;
     this.stuckT = 0;
     this.secCd = 1 + Math.random();
@@ -262,6 +263,20 @@ export class AIDriver {
           return;
         }
       }
+    }
+    // Stall escalation: long no-damage + far enemy = route via an
+    // open-ground node toward the enemy (platform pathing failure).
+    if (this.time - this.lastDamageT > 16 && distE > 25) {
+      if (!this.stallWp || this.time >= this.stallWpUntil ||
+          Math.hypot(this.stallWp.x - v.pos.x, this.stallWp.z - v.pos.z) < 10) {
+        this.stallWp = pickStallWaypoint(v.pos.x, v.pos.z, e.pos.x, e.pos.z);
+        this.stallWpUntil = this.time + 7;
+      }
+      if (this.stallWp) {
+        this.mode = 'fight'; this.tx = this.stallWp.x; this.tz = this.stallWp.z; return;
+      }
+    } else {
+      this.stallWp = null;
     }
     this.mode = 'fight';
     // Aim at the enemy's near-future position.

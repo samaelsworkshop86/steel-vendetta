@@ -201,3 +201,26 @@ export function orbHuntWanted(shots, distOrb, distEnemy) {
 export function stallBreaker(noDamageSec) {
   return noDamageSec > 8;
 }
+
+/**
+ * Stall escalation (visual test: 54-60s separations under the elevated
+ * platform — timers fired, pathing did not re-engage). After a long
+ * no-damage stretch, route via an open-ground node toward the enemy
+ * instead of aiming through platform/container geometry.
+ */
+export const NAV_NODES = [
+  [-102, -72], [-64, -42], [-18, -104], [24, -78], [104, -64],
+  [-104, 18], [-46, -26], [0, 0], [40, 28], [90, 8],
+  [-102, 98], [-50, 54], [50, 54], [-24, 102], [28, 102], [82, 100],
+];
+export function pickStallWaypoint(carX, carZ, enemyX, enemyZ) {
+  let best = null;
+  let bestCost = Infinity;
+  for (const [x, z] of NAV_NODES) {
+    const dCar = Math.hypot(x - carX, z - carZ);
+    if (dCar < 14) continue; // already there; pick the next leg
+    const cost = dCar + Math.hypot(x - enemyX, z - enemyZ);
+    if (cost < bestCost) { bestCost = cost; best = { x, z }; }
+  }
+  return best;
+}
