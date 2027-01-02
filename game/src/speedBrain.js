@@ -162,3 +162,13 @@ export function waypointCost(distCar, distTarget, headingDiff) {
 export function orbHuntAllowed(distEnemy, distOrb) {
   return !(distEnemy < 34 && distOrb > 14);
 }
+
+/**
+ * Main-gun firing tolerance (radians off the enemy bearing) by range.
+ * Aaron, Jan 2 2027: attack aggression up — they should be shooting
+ * at each other far more often, not only when close and dead-on.
+ * Wider up close (enemy fills the sights), tighter at long range.
+ */
+export function mgAngleTolerance(distEnemy) {
+  return Math.min(0.45, Math.max(0.18, 14 / Math.max(distEnemy, 1)));
+}

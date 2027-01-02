@@ -34,7 +34,7 @@
 //     so it doesn't dither). Wedge recovery below stays untouched as
 //     the last-resort backstop — avoidance should make it rare.
 import { pointBlocked, driveBlocked, wrapAngle, clamp, BOUNDS, BOXES } from './world.js';
-import { desiredSpeed, progressVerdict, waypointCost, orbHuntAllowed, AI_ACCEL_RATE } from './speedBrain.js';
+import { desiredSpeed, progressVerdict, waypointCost, orbHuntAllowed, mgAngleTolerance, AI_ACCEL_RATE } from './speedBrain.js';
 
 /**
  * Segment (x1,z1)->(x2,z2) vs one box collider expanded by margin m, in
@@ -106,7 +106,7 @@ export class AIDriver {
     this.reverseUntil = -1;
     this.stuckT = 0;
     this.secCd = 1 + Math.random();
-    this.specCd = 6 + Math.random() * 8;
+    this.specCd = 3 + Math.random() * 4; // aggression up (Aaron Jan 2): specials come out sooner
     this.secPulse = 0;
     this.specPulse = 0;
     // --- Wedge recovery state ---
@@ -270,6 +270,20 @@ export class AIDriver {
     const top = c.center.y + c.size.y / 2;
     const bot = c.center.y - c.size.y / 2;
     return v.pos.y < top - 0.35 && v.pos.y + v.height > bot + 0.15;
+  }
+
+  // Line of sight to the enemy: no solid box on the segment and on
+  // roughly the same level. Aggression goes up, but shots are not
+  // wasted into walls or at a car on a deck overhead.
+  _hasLineOfSight() {
+    const v = this.v;
+    const e = this.e;
+    if (Math.abs(e.pos.y - v.pos.y) > 3.5) return false;
+    for (const c of BOXES) {
+      if (!this._vertHit(c)) continue;
+      if (segBoxEntry(v.pos.x, v.pos.z, e.pos.x, e.pos.z, c, 0.1)) return false;
+    }
+    return true;
   }
 
   // Is a candidate route-around corner usable? It must sit inside the
@@ -762,7 +776,13 @@ export class AIDriver {
     inp.targetSpeed = this.desiredSpeed;
     inp.accelRate = AI_ACCEL_RATE;
     const diffE = wrapAngle(Math.atan2(edx, edz) - v.heading);
-    inp.mg = e.alive && distE < 58 && Math.abs(diffE) < 0.16 && !reversing;
+    // Attack aggression (Aaron, Jan 2 2027): shoot far more often and
+    // from further out, not only when close and dead-on. Main gun
+    // reaches 85 units with a range-scaled angle tolerance; the
+    // line-of-sight gate keeps the extra fire aimed at the enemy
+    // instead of into containers.
+    const los = e.alive && this._hasLineOfSight();
+    inp.mg = los && distE < 85 && Math.abs(diffE) < mgAngleTolerance(distE) && !reversing;
     if (e.alive && this.secCd <= 0 && v.secondary.shots > 0) {
       // Round 19: gates per typed secondary. Standard/power keep the
       // old missile gate (straight forward — the enemy must be ahead).
@@ -770,23 +790,23 @@ export class AIDriver {
       // Mines are DROPPED, not fired: drop one when the enemy is
       // close BEHIND (|diffE| near PI) so he runs over it.
       const t = v.secondary.type;
-      if ((t === 'standard' || t === 'power') && distE > 13 && distE < 56 && Math.abs(diffE) < 0.25) {
+      if ((t === 'standard' || t === 'power') && los && distE > 10 && distE < 72 && Math.abs(diffE) < 0.38) {
         this.secPulse = 0.06;
-        this.secCd = 1.5;
-      } else if (t === 'homing' && distE > 10 && distE < 64 && Math.abs(diffE) < 0.55) {
+        this.secCd = 0.9;
+      } else if (t === 'homing' && distE > 8 && distE < 80 && Math.abs(diffE) < 0.7) {
         this.secPulse = 0.06;
-        this.secCd = 1.5;
-      } else if (t === 'napalm' && distE < 27 && Math.abs(diffE) < 0.35) {
+        this.secCd = 0.9;
+      } else if (t === 'napalm' && los && distE < 34 && Math.abs(diffE) < 0.5) {
         this.secPulse = 0.06;
-        this.secCd = 1.5;
-      } else if (t === 'mine' && distE < 16 && Math.abs(diffE) > 2.65) {
+        this.secCd = 0.9;
+      } else if (t === 'mine' && distE < 20 && Math.abs(diffE) > 2.4) {
         this.secPulse = 0.06;
-        this.secCd = 1.5;
+        this.secCd = 0.9;
       }
     }
-    if (e.alive && this.specCd <= 0 && v.specialCharges > 0 && distE < 48 && Math.abs(diffE) < 0.4) {
-      if (Math.random() < 0.65) this.specPulse = 0.06;
-      this.specCd = 5 + Math.random() * 5;
+    if (los && this.specCd <= 0 && v.specialCharges > 0 && distE < 60 && Math.abs(diffE) < 0.55) {
+      if (Math.random() < 0.9) this.specPulse = 0.06;
+      this.specCd = 3 + Math.random() * 3;
     }
     this.secPulse -= dt;
     this.specPulse -= dt;
