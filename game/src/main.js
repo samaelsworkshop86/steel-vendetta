@@ -58,7 +58,9 @@ function resetMatch() {
   G.ai2.reset();
   G.state = 'fight';
   G.overT = 0;
-  document.getElementById('btnRestart').classList.remove('winner');
+  const rbReset = document.getElementById('btnRestart');
+  rbReset.classList.remove('winner');
+  document.getElementById('sysButtons').appendChild(rbReset);
   document.getElementById('btnTakeover').style.display = 'block';
   G.hud.hideBanner();
   setTakeover(false);
@@ -170,7 +172,12 @@ function boot() {
       setTakeover(false);
       document.getElementById('btnTakeover').style.display = 'none';
       G.combat.freezeProjectiles();
-      document.getElementById('btnRestart').classList.add('winner');
+      // Reparent to body: inside #sysButtons (transformed) a fixed
+      // button anchors to that row, covering CAMERA/FPS at top-centre
+      // instead of sitting centre-screen (visual test Jan 2).
+      const rb = document.getElementById('btnRestart');
+      document.body.appendChild(rb);
+      rb.classList.add('winner');
       hud.showBanner('🏆 WINNER: ' + dead.enemy.name);
     }
   };
@@ -308,6 +315,25 @@ function ramCheck() {
 
 function updateCamera(dt) {
   const t = G.followed;
+  if (G.state === 'over') {
+    // Frame winner AND smoking wreck together: following only the
+    // winner left the wreck out of frame in visual tests.
+    const dead = t.enemy;
+    const mx = (t.pos.x + dead.pos.x) / 2;
+    const mz = (t.pos.z + dead.pos.z) / 2;
+    const sep = Math.hypot(t.pos.x - dead.pos.x, t.pos.z - dead.pos.z);
+    const back = Math.min(34, Math.max(17, sep * 0.95 + 12));
+    const fx = Math.sin(t.heading);
+    const fz = Math.cos(t.heading);
+    const desired = new Vector3(mx - fx * back, Math.max(t.pos.y, dead.pos.y) + 10.5, mz - fz * back);
+    const minY = surfaceYAt(desired.x, desired.z, desired.y + 30) + 1.6;
+    if (desired.y < minY) desired.y = minY;
+    const k = 1 - Math.exp(-dt * 2.2);
+    Vector3.LerpToRef(G.camera.position, desired, k, G.camera.position);
+    Vector3.LerpToRef(G.camTargetPos, new Vector3(mx, dead.pos.y + 1.2, mz), 1 - Math.exp(-dt * 3), G.camTargetPos);
+    G.camera.setTarget(G.camTargetPos);
+    return;
+  }
   const fx = Math.sin(t.heading);
   const fz = Math.cos(t.heading);
   const desired = new Vector3(
