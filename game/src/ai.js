@@ -782,7 +782,7 @@ export class AIDriver {
     // line-of-sight gate keeps the extra fire aimed at the enemy
     // instead of into containers.
     const los = e.alive && this._hasLineOfSight();
-    inp.mg = los && distE < 85 && Math.abs(diffE) < mgAngleTolerance(distE) && !reversing;
+    inp.mg = los && distE < 85 && Math.abs(diffE) < mgAngleTolerance(distE); // fires at ram range and while backing out, enemy ahead
     if (e.alive && this.secCd <= 0 && v.secondary.shots > 0) {
       // Round 19: gates per typed secondary. Standard/power keep the
       // old missile gate (straight forward — the enemy must be ahead).
@@ -790,7 +790,7 @@ export class AIDriver {
       // Mines are DROPPED, not fired: drop one when the enemy is
       // close BEHIND (|diffE| near PI) so he runs over it.
       const t = v.secondary.type;
-      if ((t === 'standard' || t === 'power') && los && distE > 10 && distE < 72 && Math.abs(diffE) < 0.38) {
+      if ((t === 'standard' || t === 'power') && los && distE > 6 && distE < 72 && Math.abs(diffE) < 0.45) {
         this.secPulse = 0.06;
         this.secCd = 0.9;
       } else if (t === 'homing' && distE > 8 && distE < 80 && Math.abs(diffE) < 0.7) {
@@ -804,7 +804,7 @@ export class AIDriver {
         this.secCd = 0.9;
       }
     }
-    if (los && this.specCd <= 0 && v.specialCharges > 0 && distE < 60 && Math.abs(diffE) < 0.55) {
+    if (los && this.specCd <= 0 && v.specialCharges > 0 && distE < 60 && Math.abs(diffE) < (distE < 14 ? 0.85 : 0.55)) {
       if (Math.random() < 0.9) this.specPulse = 0.06;
       this.specCd = 3 + Math.random() * 3;
     }

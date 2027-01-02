@@ -170,5 +170,8 @@ export function orbHuntAllowed(distEnemy, distOrb) {
  * Wider up close (enemy fills the sights), tighter at long range.
  */
 export function mgAngleTolerance(distEnemy) {
-  return Math.min(0.45, Math.max(0.18, 14 / Math.max(distEnemy, 1)));
+  // Ram range (Aaron, Jan 2 2027): cars ramming side-by-side were not
+  // firing at all. Tolerance opens right up close (still forward
+  // hemisphere — forward-fire lock holds), tapering with range.
+  return Math.min(0.9, Math.max(0.18, 10 / Math.max(distEnemy, 1) + 0.12));
 }
