@@ -152,3 +152,13 @@ export function progressVerdict(windowTime, netDist, pathDist) {
 export function waypointCost(distCar, distTarget, headingDiff) {
   return distCar + distTarget + Math.abs(headingDiff) * 9;
 }
+
+/**
+ * Engagement guard: hunting a weapon orb must not preempt a fight
+ * that is already happening. Visual test round 2 watched a car loop
+ * the perimeter for ~90 s without engaging while it chased pickups.
+ * A close orb (<=14) is still worth grabbing mid-fight.
+ */
+export function orbHuntAllowed(distEnemy, distOrb) {
+  return !(distEnemy < 34 && distOrb > 14);
+}

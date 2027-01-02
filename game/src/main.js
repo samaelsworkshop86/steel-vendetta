@@ -57,6 +57,9 @@ function resetMatch() {
   G.ai1.reset();
   G.ai2.reset();
   G.state = 'fight';
+  G.overT = 0;
+  document.getElementById('btnRestart').classList.remove('winner');
+  document.getElementById('btnTakeover').style.display = 'block';
   G.hud.hideBanner();
   setTakeover(false);
   G.snapCamera = true;
@@ -159,7 +162,14 @@ function boot() {
     // at the empty spot where it exploded.
     if (G.followed === dead) G.followed = dead.enemy;
     if (G.state === 'fight') {
+      // Aaron, Jan 2 2027: when a winner is declared the game STOPS,
+      // with a restart button option. No more winner cruising the
+      // arena while the banner sits there.
       G.state = 'over';
+      G.overT = 0;
+      setTakeover(false);
+      document.getElementById('btnTakeover').style.display = 'none';
+      document.getElementById('btnRestart').classList.add('winner');
       hud.showBanner('🏆 WINNER: ' + dead.enemy.name);
     }
   };
@@ -191,6 +201,35 @@ function boot() {
 
 function step(dt) {
   const { v1, v2 } = G;
+  if (G.state === 'over') {
+    // Game stopped: no AI, no player input, no weapons, no pickups.
+    // The winner rolls to a halt, the explosion particles finish,
+    // and the only way forward is the RESTART button.
+    G.overT += dt;
+    for (const veh of [v1, v2]) {
+      const inp = veh.input;
+      inp.steer = 0; inp.reverse = false; inp.mg = false;
+      inp.secondary = false; inp.special = false;
+      inp.targetSpeed = null; inp.accelRate = null;
+      if (veh.alive && veh.speed !== 0) {
+        const decel = 20 * dt;
+        veh.speed = Math.abs(veh.speed) <= decel ? 0 : veh.speed - Math.sign(veh.speed) * decel;
+        veh.pos.x += Math.sin(veh.heading) * veh.speed * dt;
+        veh.pos.z += Math.cos(veh.heading) * veh.speed * dt;
+        veh.rig.root.rotation.y = veh.heading;
+      }
+    }
+    // Combat is frozen too: a stray projectile must not damage or
+    // kill the winner after the banner. Explosion particles are
+    // Babylon particle systems and finish on render regardless.
+    updateCamera(dt);
+    G.occlusion.update(dt, G.camera.position, [v1, v2]);
+    G._frames++; G._acc += dt;
+    if (G._acc >= 1) { G.fps = Math.round(G._frames / G._acc); G._frames = 0; G._acc = 0; }
+    const otherOver = G.followed === G.v1 ? G.v2 : G.v1;
+    G.hud.update(G.followed, otherOver, true, G.fps, G.pickups);
+    return;
+  }
   // Control sources
   for (const [veh, ai] of [[v1, G.ai1], [v2, G.ai2]]) {
     if (veh === G.playerControlled) G.input.apply(veh, dt);

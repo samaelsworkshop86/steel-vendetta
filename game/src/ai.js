@@ -34,7 +34,7 @@
 //     so it doesn't dither). Wedge recovery below stays untouched as
 //     the last-resort backstop — avoidance should make it rare.
 import { pointBlocked, driveBlocked, wrapAngle, clamp, BOUNDS, BOXES } from './world.js';
-import { desiredSpeed, progressVerdict, waypointCost, AI_ACCEL_RATE } from './speedBrain.js';
+import { desiredSpeed, progressVerdict, waypointCost, orbHuntAllowed, AI_ACCEL_RATE } from './speedBrain.js';
 
 /**
  * Segment (x1,z1)->(x2,z2) vs one box collider expanded by margin m, in
@@ -100,6 +100,9 @@ export class AIDriver {
     this.tx = 0;
     this.tz = 0;
     this.desiredSpeed = 0; // speed-brain output, for inspection/tests
+    this.pickupTarget = null; // committed pickup {x,z,kind} or null
+    this.pickupUntil = -1; // AI-clock commitment deadline
+    this.pickupBlacklist = []; // {x,z,kind,until} timed-out pickups
     this.reverseUntil = -1;
     this.stuckT = 0;
     this.secCd = 1 + Math.random();
@@ -139,6 +142,9 @@ export class AIDriver {
   reset() {
     this.mode = 'fight';
     this.desiredSpeed = 0;
+    this.pickupTarget = null;
+    this.pickupUntil = -1;
+    this.pickupBlacklist.length = 0;
     this.stuckT = 0;
     this.reverseUntil = -1;
     this.secPulse = 0;
@@ -170,6 +176,7 @@ export class AIDriver {
       // reach. Ramp pickups within 3 units of height stay eligible so
       // the car can still drive up a ramp to one.
       if (p.y != null && Math.abs(p.y - this.v.pos.y) > 3.0) continue;
+      if (this.pickupBlacklist.some((b) => b.kind === kind && b.x === p.x && b.z === p.z && this.time < b.until)) continue;
       const dx = p.x - this.v.pos.x;
       const dz = p.z - this.v.pos.z;
       const d = dx * dx + dz * dz;
@@ -190,6 +197,29 @@ export class AIDriver {
       return;
     }
     const distE = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z);
+    // Pickup commitment: re-picking the nearest pickup every 0.15 s
+    // meant the target kept switching as the car moved, so it drove
+    // past pickups without collecting and looped the arena without
+    // engaging (visual test round 2). Commit to one pickup until it
+    // is collected, no longer needed, or a deadline passes; a
+    // timed-out pickup is blacklisted briefly so the car fights or
+    // picks a different one instead of looping on it forever.
+    if (this.pickupTarget) {
+      const t = this.pickupTarget;
+      const stillThere = points.some((q) => q.kind === t.kind && q.x === t.x && q.z === t.z &&
+        (q.y == null || Math.abs(q.y - v.pos.y) <= 3.0));
+      const distP = Math.hypot(t.x - v.pos.x, t.z - v.pos.z);
+      const stillNeeded = t.kind === 'health' ? v.hp < 1900 : v.secondary.shots < 2;
+      const fightInstead = t.kind === 'orb' && !orbHuntAllowed(distE, distP);
+      if (stillThere && stillNeeded && !fightInstead && this.time < this.pickupUntil) {
+        this.mode = t.kind; this.tx = t.x; this.tz = t.z; return;
+      }
+      if (stillThere && stillNeeded && !fightInstead && this.time >= this.pickupUntil) {
+        this.pickupBlacklist.push({ x: t.x, z: t.z, kind: t.kind, until: this.time + 10 });
+      }
+      this.pickupTarget = null;
+      this.pickupUntil = -1;
+    }
     // Health: critical HP goes for health at any range (as before);
     // a hurt car also detours when health is the closer, better play
     // instead of only noticing health when nearly dead.
@@ -198,6 +228,8 @@ export class AIDriver {
       if (h) {
         const distH = Math.hypot(h.x - v.pos.x, h.z - v.pos.z);
         if (v.hp < 640 || (distH < 38 && distH < distE)) { // critical: 32% of MAX_HP
+          this.pickupTarget = { x: h.x, z: h.z, kind: 'health' };
+          this.pickupUntil = this.time + 15;
           this.mode = 'health'; this.tx = h.x; this.tz = h.z; return;
         }
       }
@@ -210,8 +242,11 @@ export class AIDriver {
       if (o) {
         const distO = Math.hypot(o.x - v.pos.x, o.z - v.pos.z);
         const empty = v.secondary.shots === 0;
-        if ((empty && (distO < distE * 1.15 || distE > 48)) ||
-            (!empty && distO < 20 && distE > 26)) {
+        if (orbHuntAllowed(distE, distO) &&
+            ((empty && (distO < distE * 1.15 || distE > 48)) ||
+            (!empty && distO < 20 && distE > 26))) {
+          this.pickupTarget = { x: o.x, z: o.z, kind: 'orb' };
+          this.pickupUntil = this.time + 12;
           this.mode = 'orb';
           this.tx = o.x;
           this.tz = o.z;
